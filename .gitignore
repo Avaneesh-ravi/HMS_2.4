@@ -2,5 +2,6 @@ node_modules/
 frontend_source/node_modules/
 .vercel
 .env*
+!.env.example
 *.log
 HMS_V2.2/

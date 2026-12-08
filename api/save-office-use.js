@@ -1,4 +1,5 @@
 import { query, getPool } from './_lib/db.js';
+import { isSuperAdminRole, requireAdminAuth } from './_lib/auth.js';
 
 function parseMultipart(buffer, boundary) {
   const result = {};
@@ -25,9 +26,10 @@ function parseMultipart(buffer, boundary) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Origin', req.headers?.origin || '*');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -36,6 +38,9 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(200).json({ success: false, message: 'Only POST supported' });
   }
+
+  const authUser = requireAdminAuth(req, res);
+  if (!authUser) return;
 
   try {
     let body = req.body;
@@ -107,6 +112,17 @@ export default async function handler(req, res) {
 
     if (!submissionId || isNaN(submissionId) || submissionId <= 0) {
       return res.status(200).json({ success: false, message: 'Missing valid submission ID or UHID.' });
+    }
+
+    // Enforce hospital isolation on complaint review writes
+    if (!isSuperAdminRole(authUser.role)) {
+      const ownerRes = await query(
+        'SELECT hospital_id FROM feedback_submission WHERE submission_id = $1 LIMIT 1',
+        [submissionId]
+      );
+      if (ownerRes.rows.length > 0 && Number(ownerRes.rows[0].hospital_id) !== Number(authUser.hospital_id)) {
+        return res.status(403).json({ success: false, message: 'Forbidden: submission belongs to another hospital.' });
+      }
     }
 
     const client = await getPool().connect();

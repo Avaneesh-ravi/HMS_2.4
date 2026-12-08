@@ -130,73 +130,6 @@ export function HospitalSelection({
       return;
     }
 
-    // Unique, distinct credential check per hospital to prevent shared password cross-login
-    const validCredentials = [
-      // Apollo Hospital (ID: 1)
-      { user: 'admin_apollo', pass: 'Apollo@Admin8092', hid: 1 },
-      { user: 'apollo', pass: 'Apollo@Admin8092', hid: 1 },
-      { user: 'admin.apollo', pass: 'Apollo@Admin8092', hid: 1 },
-      { user: 'rajendran.s1@example.com', pass: 'Apollo@Admin8092', hid: 1 },
-      { user: '9402654235', pass: 'Apollo@Admin8092', hid: 1 },
-
-      // City Medical Centre (ID: 2)
-      { user: 'admin_city', pass: 'City@Admin4719', hid: 2 },
-      { user: 'city', pass: 'City@Admin4719', hid: 2 },
-      { user: 'admin.city', pass: 'City@Admin4719', hid: 2 },
-      { user: 'kavitha.m2@example.com', pass: 'City@Admin4719', hid: 2 },
-      { user: '9116155940', pass: 'City@Admin4719', hid: 2 },
-
-      // Government Hospital (ID: 3)
-      { user: 'admin_govt', pass: 'Govt@Admin3185', hid: 3 },
-      { user: 'govt', pass: 'Govt@Admin3185', hid: 3 },
-      { user: 'admin.govt', pass: 'Govt@Admin3185', hid: 3 },
-      { user: 'suresh.babu3@example.com', pass: 'Govt@Admin3185', hid: 3 },
-      { user: '9781618495', pass: 'Govt@Admin3185', hid: 3 },
-
-      // Super Admin (Global access)
-      { user: 'admin@hospitalfeedback.com', pass: 'Super@Admin2026', hid: 0 },
-      { user: 'admin', pass: 'Super@Admin2026', hid: 0 }
-    ];
-
-    // Explicit cross-hospital password detection to block shared passwords immediately
-    const isCrossHospitalPassword = validCredentials.some(c => 
-      c.hid !== 0 && c.hid !== selectedHospitalForLogin.id && 
-      (c.pass === enteredPass || c.pass.toLowerCase() === enteredPass.toLowerCase())
-    );
-    if (isCrossHospitalPassword) {
-      setLoginError(language === 'en' 
-        ? 'Invalid password for this hospital. Cross-hospital access is restricted.' 
-        : 'இந்த மருத்துவமனைக்கான தவறான கடவுச்சொல். பிற மருத்துவமனை அனுமதி தடுக்கப்பட்டுள்ளது.');
-      setLoginPassword('');
-      return;
-    }
-
-    const isDirectMatch = validCredentials.some(c => 
-      c.user.toLowerCase() === trimmedUser && 
-      (c.pass === enteredPass || c.pass.toLowerCase() === enteredPass.toLowerCase()) && 
-      (c.hid === 0 || c.hid === selectedHospitalForLogin.id)
-    );
-
-    const getHospitalCode = (id: number): string => {
-      if (id === 1) return 'apl-8092';
-      if (id === 2) return 'cmc-4719';
-      if (id === 3) return 'gov-3185';
-      return `hosp-${id}`;
-    };
-
-    if (isDirectMatch) {
-      sessionStorage.setItem('hms_auth_hospital_id', String(selectedHospitalForLogin.id));
-      sessionStorage.setItem('hms_auth_hospital_code', getHospitalCode(selectedHospitalForLogin.id));
-      sessionStorage.setItem('hms_auth_hospital_name', selectedHospitalForLogin.name);
-      localStorage.setItem('selected_hospital_id', String(selectedHospitalForLogin.id));
-      if (trimmedUser.toLowerCase().includes('admin') || trimmedUser.toLowerCase() === 'admin') {
-        sessionStorage.setItem('hms_is_admin', 'true');
-        localStorage.setItem('is_admin_logged_in', 'true');
-      }
-      onHospitalSelect(selectedHospitalForLogin);
-      return;
-    }
-
     try {
       setIsLoggingIn(true);
       setLoginError('');
@@ -213,7 +146,8 @@ export function HospitalSelection({
         email: loginUsername.trim(),
         userid: loginUsername.trim(),
         username: loginUsername.trim(),
-        password: loginPassword
+        password: loginPassword,
+        login_type: 'portal'
       };
 
       const endpoints = [
@@ -232,6 +166,7 @@ export function HospitalSelection({
               'Content-Type': 'application/json',
               'Accept': 'application/json',
             },
+            credentials: 'include',
             body: JSON.stringify(payload)
           });
           if (res.ok || res.status === 401 || res.status === 400) {
@@ -244,15 +179,22 @@ export function HospitalSelection({
         }
       }
 
+      const getHospitalCode = (id: number): string => {
+        if (id === 1) return 'apl-8092';
+        if (id === 2) return 'cmc-4719';
+        if (id === 3) return 'gov-3185';
+        return `hosp-${id}`;
+      };
+
       if (response && response.ok && data && data.success) {
+        const portalToken = data.portalToken || data.token || '';
+        if (portalToken) {
+          sessionStorage.setItem('hms_portal_token', portalToken);
+        }
         sessionStorage.setItem('hms_auth_hospital_id', String(selectedHospitalForLogin.id));
         sessionStorage.setItem('hms_auth_hospital_code', getHospitalCode(selectedHospitalForLogin.id));
         sessionStorage.setItem('hms_auth_hospital_name', selectedHospitalForLogin.name);
         localStorage.setItem('selected_hospital_id', String(selectedHospitalForLogin.id));
-        if (data.admin || loginUsername.toLowerCase().includes('admin')) {
-          sessionStorage.setItem('hms_is_admin', 'true');
-          localStorage.setItem('is_admin_logged_in', 'true');
-        }
         onHospitalSelect(selectedHospitalForLogin);
       } else {
         if (response && response.status === 500) {

@@ -641,150 +641,179 @@ export default function App() {
     }
 
     // SESSION PROTECTION:
-    // Prevent unauthorized URL tampering (e.g. user logged in as Apollo, then changes URL 1 -> 2)
-    const authHid = sessionStorage.getItem('hms_auth_hospital_id');
-    const authCode = sessionStorage.getItem('hms_auth_hospital_code');
-    const isAuthorized = (
-      (authHid && parseInt(authHid, 10) === resolved.id) ||
-      (authCode && authCode === resolved.code)
-    );
-
-    if (!isAuthorized) {
-      // Access denied: do NOT show other hospital feedback form!
-      localStorage.removeItem('selected_hospital_id');
-      setSelectedHospital(null);
-      setIsInitializing(false);
-      const cleanUrl = window.location.origin + window.location.pathname;
-      window.history.replaceState({}, document.title, cleanUrl);
-      toast.error(
-        language === 'en'
-          ? `Access denied: Please authenticate to access ${resolved.name} feedback form.`
-          : `அனுமதி மறுக்கப்பட்டது: ${resolved.name} கருத்துப் படிவத்தை அணுக தயவுசெய்து உள்நுழையவும்.`
-      );
-      return;
-    }
-
-    localStorage.setItem('selected_hospital_id', String(resolved.id));
-
-    let effectiveBranding = {
-      logo: '',
-      hospitalName: resolved.name,
-      address: resolved.address,
-      contactNumber: resolved.contactNumber,
-      email: ''
-    };
-    try {
-      const savedBranding = localStorage.getItem(`hms_branding_hospital_${resolved.id}`);
-      if (savedBranding) {
-        const parsed = JSON.parse(savedBranding);
-        if (parsed && (parsed.hospitalName || parsed.address)) {
-          effectiveBranding = { ...effectiveBranding, ...parsed };
-        }
-      }
-    } catch (e) {}
-
-    setSelectedHospital({
-      id: resolved.id,
-      name: effectiveBranding.hospitalName || resolved.name,
-      logo: effectiveBranding.logo || null,
-      address: effectiveBranding.address || resolved.address,
-      contactNumber: effectiveBranding.contactNumber || resolved.contactNumber
-    });
-    setBranding(effectiveBranding);
-
-    const getApiUrl = (endpoint: string) => {
-      const p = window.location.pathname;
-      if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-      if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-      return `../api/backend/ajax/${endpoint}`;
-    };
-
-    const tryFetchQuestions = async () => {
-      const endpoints = [
-        `/api/get-questions?hospital_id=${resolved.id}`,
-        getApiUrl(`get-questions.php?hospital_id=${resolved.id}`),
-        `api/get-questions.php?hospital_id=${resolved.id}`
-      ];
-      let data: any = null;
-      for (const ep of endpoints) {
-        try {
-          const res = await fetch(ep);
-          if (res.ok) {
-            const j = await res.json();
-            if (j && j.success && Array.isArray(j.data) && j.data.length > 0) {
-              data = j;
-              break;
+    // Verify signed JWT session on the backend to prevent URL or sessionStorage tampering
+    const verifyAndInitHospital = async () => {
+      let isAuthorized = false;
+      try {
+        const storedToken = sessionStorage.getItem('hms_admin_token') || sessionStorage.getItem('hms_portal_token') || '';
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (storedToken) headers['Authorization'] = `Bearer ${storedToken}`;
+        const sessionRes = await fetch('/api/login-ajax?action=session', {
+          method: 'GET',
+          headers,
+          credentials: 'include'
+        });
+        if (sessionRes.ok) {
+          const sData = await sessionRes.json().catch(() => null);
+          if (sData && sData.success) {
+            const isSuper = String(sData.portalRole || '').toUpperCase().includes('SUPER');
+            if (sData.portalAuthenticated && (Number(sData.portalHospitalId) === resolved.id || isSuper)) {
+              isAuthorized = true;
+            }
+            if (sData.adminAuthenticated && (Number(sData.adminHospitalId) === resolved.id || String(sData.admin?.role || '').toUpperCase().includes('SUPER'))) {
+              setIsAdminLoggedIn(true);
             }
           }
-        } catch (e) {}
+        }
+      } catch (e) {
+        isAuthorized = false;
       }
 
-      if (data && data.success) {
-        const hasCustomConfig = localStorage.getItem(`hms_has_custom_config_hospital_${resolved.id}`) === 'true';
-        const hasCustomBranding = localStorage.getItem(`hms_has_custom_branding_hospital_${resolved.id}`) === 'true';
+      if (!isAuthorized) {
+        // Access denied: do NOT show other hospital feedback form!
+        localStorage.removeItem('selected_hospital_id');
+        sessionStorage.removeItem('hms_auth_hospital_id');
+        sessionStorage.removeItem('hms_auth_hospital_code');
+        sessionStorage.removeItem('hms_auth_hospital_name');
+        setSelectedHospital(null);
+        setIsInitializing(false);
+        const cleanUrl = window.location.origin + window.location.pathname;
+        window.history.replaceState({}, document.title, cleanUrl);
+        toast.error(
+          language === 'en'
+            ? `Access denied: Please authenticate to access ${resolved.name} feedback form.`
+            : `அனுமதி மறுக்கப்பட்டது: ${resolved.name} கருத்துப் படிவத்தை அணுக தயவுசெய்து உள்நுழையவும்.`
+        );
+        return;
+      }
 
-        // Only overwrite form configuration if server explicitly has custom questions, or user hasn't customized them locally
-        if (data.is_custom || !hasCustomConfig) {
-          if (data.data && Array.isArray(data.data) && data.data.length > 0) {
-            const mappedRatingData = data.data.map((q: any) => ({
-              ...q,
-              backgroundColor: q.backgroundColor || q.cardColor,
-              cardColor: q.cardColor || q.backgroundColor
+      localStorage.setItem('selected_hospital_id', String(resolved.id));
+      sessionStorage.setItem('hms_auth_hospital_id', String(resolved.id));
+      sessionStorage.setItem('hms_auth_hospital_code', resolved.code);
+      sessionStorage.setItem('hms_auth_hospital_name', resolved.name);
+
+      let effectiveBranding = {
+        logo: '',
+        hospitalName: resolved.name,
+        address: resolved.address,
+        contactNumber: resolved.contactNumber,
+        email: ''
+      };
+      try {
+        const savedBranding = localStorage.getItem(`hms_branding_hospital_${resolved.id}`);
+        if (savedBranding) {
+          const parsed = JSON.parse(savedBranding);
+          if (parsed && (parsed.hospitalName || parsed.address)) {
+            effectiveBranding = { ...effectiveBranding, ...parsed };
+          }
+        }
+      } catch (e) {}
+
+      setSelectedHospital({
+        id: resolved.id,
+        name: effectiveBranding.hospitalName || resolved.name,
+        logo: effectiveBranding.logo || null,
+        address: effectiveBranding.address || resolved.address,
+        contactNumber: effectiveBranding.contactNumber || resolved.contactNumber
+      });
+      setBranding(effectiveBranding);
+
+      const getApiUrl = (endpoint: string) => {
+        const p = window.location.pathname;
+        if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
+        if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
+        return `../api/backend/ajax/${endpoint}`;
+      };
+
+      const tryFetchQuestions = async () => {
+        const endpoints = [
+          `/api/get-questions?hospital_id=${resolved.id}`,
+          getApiUrl(`get-questions.php?hospital_id=${resolved.id}`),
+          `api/get-questions.php?hospital_id=${resolved.id}`
+        ];
+        let data: any = null;
+        for (const ep of endpoints) {
+          try {
+            const res = await fetch(ep);
+            if (res.ok) {
+              const j = await res.json();
+              if (j && j.success && Array.isArray(j.data) && j.data.length > 0) {
+                data = j;
+                break;
+              }
+            }
+          } catch (e) {}
+        }
+
+        if (data && data.success) {
+          const hasCustomConfig = localStorage.getItem(`hms_has_custom_config_hospital_${resolved.id}`) === 'true';
+          const hasCustomBranding = localStorage.getItem(`hms_has_custom_branding_hospital_${resolved.id}`) === 'true';
+
+          // Only overwrite form configuration if server explicitly has custom questions, or user hasn't customized them locally
+          if (data.is_custom || !hasCustomConfig) {
+            if (data.data && Array.isArray(data.data) && data.data.length > 0) {
+              const mappedRatingData = data.data.map((q: any) => ({
+                ...q,
+                backgroundColor: q.backgroundColor || q.cardColor,
+                cardColor: q.cardColor || q.backgroundColor
+              }));
+              setQuestions(mappedRatingData);
+              try { localStorage.setItem(`hms_questions_hospital_${resolved.id}`, JSON.stringify(mappedRatingData)); } catch (e) {}
+              const initialRatings: Record<string, number> = {};
+              mappedRatingData.forEach((q: Question) => {
+                initialRatings[q.id] = 0;
+              });
+              setDynamicRatings(initialRatings);
+            }
+            if (data.yesno_data && Array.isArray(data.yesno_data) && data.yesno_data.length > 0) {
+              const mappedYesNoData = data.yesno_data.map((yq: any) => ({
+                ...yq,
+                describeIssueTrigger: (yq.describeIssueTrigger || yq.describe_issue_trigger || 'no').toLowerCase().trim()
+              }));
+              setFetchedYesNoQuestions(mappedYesNoData);
+              try { localStorage.setItem(`hms_yesno_hospital_${resolved.id}`, JSON.stringify(mappedYesNoData)); } catch (e) {}
+              const initialYesNo: Record<string, { answer: boolean | null, remarks: string }> = {};
+              mappedYesNoData.forEach((yq: any) => {
+                initialYesNo[yq.id] = { answer: null, remarks: '' };
+              });
+              setDynamicYesNo(initialYesNo);
+            }
+            if (data.settings) {
+              if (data.settings.layoutMode) {
+                setLayoutMode(data.settings.layoutMode);
+                try { localStorage.setItem(`hms_layout_mode_hospital_${resolved.id}`, data.settings.layoutMode); } catch (e) {}
+              }
+              if (data.settings.combinePages !== undefined) {
+                setCombinePages(data.settings.combinePages);
+                try { localStorage.setItem(`hms_combine_pages_hospital_${resolved.id}`, String(data.settings.combinePages)); } catch (e) {}
+              }
+              if (data.settings.themeColor) setThemeColor(data.settings.themeColor);
+              if (data.settings.fontSize) setFontSize(data.settings.fontSize);
+              if (data.settings.showPageTitleLabels !== undefined) setShowPageTitleLabels(data.settings.showPageTitleLabels);
+              if (data.settings.departments && Array.isArray(data.settings.departments)) {
+                setDepartments(data.settings.departments);
+                try { localStorage.setItem(`hms_departments_hospital_${resolved.id}`, JSON.stringify(data.settings.departments)); } catch (e) {}
+              }
+            }
+          }
+
+          // Only overwrite branding from server if server provided custom hospital data and user hasn't customized it locally
+          if ((data.is_custom || !hasCustomBranding) && data.hospital) {
+            setBranding(prev => ({
+              ...prev,
+              logo: data.hospital.logoUrl || prev.logo,
+              hospitalName: data.hospital.hospitalName || prev.hospitalName,
+              address: data.hospital.address || prev.address,
+              contactNumber: data.hospital.contactNumber || prev.contactNumber,
+              email: data.hospital.email || prev.email
             }));
-            setQuestions(mappedRatingData);
-            try { localStorage.setItem(`hms_questions_hospital_${resolved.id}`, JSON.stringify(mappedRatingData)); } catch (e) {}
-            const initialRatings: Record<string, number> = {};
-            mappedRatingData.forEach((q: Question) => {
-              initialRatings[q.id] = 0;
-            });
-            setDynamicRatings(initialRatings);
-          }
-          if (data.yesno_data && Array.isArray(data.yesno_data) && data.yesno_data.length > 0) {
-            const mappedYesNoData = data.yesno_data.map((yq: any) => ({
-              ...yq,
-              describeIssueTrigger: (yq.describeIssueTrigger || yq.describe_issue_trigger || 'no').toLowerCase().trim()
-            }));
-            setFetchedYesNoQuestions(mappedYesNoData);
-            try { localStorage.setItem(`hms_yesno_hospital_${resolved.id}`, JSON.stringify(mappedYesNoData)); } catch (e) {}
-            const initialYesNo: Record<string, { answer: boolean | null, remarks: string }> = {};
-            mappedYesNoData.forEach((yq: any) => {
-              initialYesNo[yq.id] = { answer: null, remarks: '' };
-            });
-            setDynamicYesNo(initialYesNo);
-          }
-          if (data.settings) {
-            if (data.settings.layoutMode) {
-              setLayoutMode(data.settings.layoutMode);
-              try { localStorage.setItem(`hms_layout_mode_hospital_${resolved.id}`, data.settings.layoutMode); } catch (e) {}
-            }
-            if (data.settings.combinePages !== undefined) {
-              setCombinePages(data.settings.combinePages);
-              try { localStorage.setItem(`hms_combine_pages_hospital_${resolved.id}`, String(data.settings.combinePages)); } catch (e) {}
-            }
-            if (data.settings.themeColor) setThemeColor(data.settings.themeColor);
-            if (data.settings.fontSize) setFontSize(data.settings.fontSize);
-            if (data.settings.showPageTitleLabels !== undefined) setShowPageTitleLabels(data.settings.showPageTitleLabels);
-            if (data.settings.departments && Array.isArray(data.settings.departments)) {
-              setDepartments(data.settings.departments);
-              try { localStorage.setItem(`hms_departments_hospital_${resolved.id}`, JSON.stringify(data.settings.departments)); } catch (e) {}
-            }
           }
         }
-
-        // Only overwrite branding from server if server provided custom hospital data and user hasn't customized it locally
-        if ((data.is_custom || !hasCustomBranding) && data.hospital) {
-          setBranding(prev => ({
-            ...prev,
-            logo: data.hospital.logoUrl || prev.logo,
-            hospitalName: data.hospital.hospitalName || prev.hospitalName,
-            address: data.hospital.address || prev.address,
-            contactNumber: data.hospital.contactNumber || prev.contactNumber,
-            email: data.hospital.email || prev.email
-          }));
-        }
-      }
+      };
+      tryFetchQuestions().finally(() => setIsInitializing(false));
     };
-    tryFetchQuestions().finally(() => setIsInitializing(false));
+
+    verifyAndInitHospital();
   }, []);
 
   const [suggestions, setSuggestions] = useState('');
@@ -1658,64 +1687,6 @@ export default function App() {
       return;
     }
 
-    const validCredentials = [
-      // Apollo Hospital (ID: 1)
-      { user: 'admin_apollo', pass: 'Apollo@Admin8092', hid: 1 },
-      { user: 'apollo', pass: 'Apollo@Admin8092', hid: 1 },
-      { user: 'rajendran.s1@example.com', pass: 'Apollo@Admin8092', hid: 1 },
-      { user: '9402654235', pass: 'Apollo@Admin8092', hid: 1 },
-
-      // City Medical Centre (ID: 2)
-      { user: 'admin_city', pass: 'City@Admin4719', hid: 2 },
-      { user: 'city', pass: 'City@Admin4719', hid: 2 },
-      { user: 'kavitha.m2@example.com', pass: 'City@Admin4719', hid: 2 },
-      { user: '9116155940', pass: 'City@Admin4719', hid: 2 },
-
-      // Government Hospital (ID: 3)
-      { user: 'admin_govt', pass: 'Govt@Admin3185', hid: 3 },
-      { user: 'govt', pass: 'Govt@Admin3185', hid: 3 },
-      { user: 'suresh.babu3@example.com', pass: 'Govt@Admin3185', hid: 3 },
-      { user: '9781618495', pass: 'Govt@Admin3185', hid: 3 },
-
-      // Super Admin (Global access across all hospitals)
-      { user: 'admin@hospitalfeedback.com', pass: 'Super@Admin2026', hid: 0 },
-      { user: 'admin@hospitalfeedback.com', pass: 'Admin@123', hid: 0 },
-      { user: 'admin', pass: 'Super@Admin2026', hid: 0 },
-      { user: 'admin', pass: 'Admin@123', hid: 0 },
-    ];
-
-    const matched = validCredentials.find(c => 
-      c.user.toLowerCase() === trimmedUser && 
-      (c.pass === enteredPass || c.pass.toLowerCase() === enteredPass.toLowerCase()) && 
-      (c.hid === 0 || !selectedHospital || c.hid === selectedHospital.id)
-    );
-
-    if (matched) {
-      const loggedHid = matched.hid > 0 ? matched.hid : (selectedHospital?.id || 1);
-      const loggedCode = loggedHid === 1 ? 'apl-8092' : loggedHid === 2 ? 'cmc-4719' : 'gov-3185';
-      const loggedName = loggedHid === 1 ? 'Apollo Healthcare Center' : loggedHid === 2 ? 'City Medical Centre' : 'Government Hospital';
-
-      setIsAdminLoggedIn(true);
-      setShowAdminDashboard(true);
-      setShowAdminLoginModal(false);
-      setAdminLoginError('');
-      try {
-        sessionStorage.setItem('hms_is_admin', 'true');
-        sessionStorage.setItem('hms_admin_role', matched.hid === 0 ? 'super_admin' : 'hospital_admin');
-        sessionStorage.setItem('hms_admin_user', trimmedUser);
-        sessionStorage.setItem('hms_auth_hospital_id', String(loggedHid));
-        sessionStorage.setItem('hms_auth_hospital_code', loggedCode);
-        sessionStorage.setItem('hms_auth_hospital_name', loggedName);
-        localStorage.setItem('is_admin_logged_in', 'true');
-        localStorage.setItem('selected_hospital_id', String(loggedHid));
-      } catch (e) {}
-      const p = window.location.pathname;
-      if (p.includes('api/frontend') || p.includes('api/backend/admin')) {
-        window.location.href = p.includes('api/backend/admin') ? 'dashboard.php' : '../backend/admin/dashboard.php';
-      }
-      return;
-    }
-
     try {
       setIsAdminLoggingIn(true);
       const getApiUrl = (endpoint: string) => {
@@ -1731,6 +1702,7 @@ export default function App() {
         username: adminUsername.trim(),
         password: adminPassword,
         hospital_id: selectedHospital?.id,
+        login_type: 'admin'
       };
 
       const endpoints = [
@@ -1749,6 +1721,7 @@ export default function App() {
               'Content-Type': 'application/json',
               'Accept': 'application/json',
             },
+            credentials: 'include',
             body: JSON.stringify(payload),
           });
           if (res.ok || res.status === 401 || res.status === 400) {
@@ -1760,7 +1733,10 @@ export default function App() {
       }
 
       if (response && response.ok && data && data.success) {
-        const userHid = data.user?.hospital_id || selectedHospital?.id || 1;
+        const adminInfo = data.admin || data.user || {};
+        const userHid = (adminInfo.hospital_id && Number(adminInfo.hospital_id) > 0)
+          ? Number(adminInfo.hospital_id)
+          : (selectedHospital?.id || 1);
         const userCode = userHid === 1 ? 'apl-8092' : userHid === 2 ? 'cmc-4719' : 'gov-3185';
         const userName = userHid === 1 ? 'Apollo Healthcare Center' : userHid === 2 ? 'City Medical Centre' : 'Government Hospital';
 
@@ -1769,13 +1745,17 @@ export default function App() {
         setShowAdminLoginModal(false);
         setAdminLoginError('');
         try {
-          sessionStorage.setItem('hms_is_admin', 'true');
-          sessionStorage.setItem('hms_admin_role', data.user?.role || 'admin');
-          sessionStorage.setItem('hms_admin_user', data.user?.username || trimmedUser);
+          if (data.token) {
+            sessionStorage.setItem('hms_admin_token', data.token);
+          }
+          if (data.portalToken) {
+            sessionStorage.setItem('hms_portal_token', data.portalToken);
+          }
+          sessionStorage.setItem('hms_admin_role', adminInfo.role || 'Hospital Admin');
+          sessionStorage.setItem('hms_admin_user', adminInfo.username || trimmedUser);
           sessionStorage.setItem('hms_auth_hospital_id', String(userHid));
           sessionStorage.setItem('hms_auth_hospital_code', userCode);
           sessionStorage.setItem('hms_auth_hospital_name', userName);
-          localStorage.setItem('is_admin_logged_in', 'true');
           localStorage.setItem('selected_hospital_id', String(userHid));
         } catch (e) {}
         const p = window.location.pathname;
@@ -1805,6 +1785,8 @@ export default function App() {
     setAdminPassword('');
     setAdminLoginError('');
     try {
+      sessionStorage.removeItem('hms_admin_token');
+      sessionStorage.removeItem('hms_portal_token');
       sessionStorage.removeItem('hms_is_admin');
       sessionStorage.removeItem('hms_admin_role');
       sessionStorage.removeItem('hms_admin_user');
@@ -1814,6 +1796,7 @@ export default function App() {
       localStorage.removeItem('is_admin_logged_in');
       localStorage.removeItem('admin_user');
       localStorage.removeItem('selected_hospital_id');
+      fetch('/api/login-ajax?action=logout', { method: 'POST', credentials: 'include' }).catch(() => {});
     } catch (e) {}
     setSelectedHospital(null);
     const p = window.location.pathname;
@@ -2000,8 +1983,10 @@ export default function App() {
           setShowAdminDashboard(false);
           setIsAdminLoggedIn(false);
           try {
+            sessionStorage.removeItem('hms_admin_token');
             sessionStorage.removeItem('hms_is_admin');
             localStorage.removeItem('is_admin_logged_in');
+            fetch('/api/login-ajax?action=logout-admin', { method: 'POST', credentials: 'include' }).catch(() => {});
           } catch (e) {}
           const hid = selectedHospital?.id || parseInt(sessionStorage.getItem('hms_auth_hospital_id') || '1', 10);
           const hCode = hid === 1 ? 'apl-8092' : hid === 2 ? 'cmc-4719' : 'gov-3185';
@@ -2057,6 +2042,8 @@ export default function App() {
           setAdminPassword('');
           setAdminLoginError('');
           try {
+            sessionStorage.removeItem('hms_admin_token');
+            sessionStorage.removeItem('hms_portal_token');
             sessionStorage.removeItem('hms_is_admin');
             sessionStorage.removeItem('hms_admin_role');
             sessionStorage.removeItem('hms_admin_user');
@@ -2066,6 +2053,7 @@ export default function App() {
             localStorage.removeItem('is_admin_logged_in');
             localStorage.removeItem('admin_user');
             localStorage.removeItem('selected_hospital_id');
+            fetch('/api/login-ajax?action=logout', { method: 'POST', credentials: 'include' }).catch(() => {});
           } catch (e) {}
           setSelectedHospital(null);
 

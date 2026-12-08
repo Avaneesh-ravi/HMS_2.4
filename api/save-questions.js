@@ -1,5 +1,6 @@
 import { getPool } from './_lib/db.js';
 import { SAVED_QUESTIONS_BY_HOSPITAL } from './_lib/store.js';
+import { requireAdminAuth } from './_lib/auth.js';
 
 function resolveHospitalId(rawId) {
   const str = String(rawId || '').toLowerCase().trim();
@@ -11,9 +12,10 @@ function resolveHospitalId(rawId) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Origin', req.headers?.origin || '*');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -23,7 +25,6 @@ export default async function handler(req, res) {
     return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   }
 
-  const pool = getPool();
   let client;
 
   try {
@@ -34,6 +35,10 @@ export default async function handler(req, res) {
     if (!body || typeof body !== 'object') body = {};
 
     const hospitalId = resolveHospitalId(body.hospital_id || req.query.hospital_id || '1');
+    const authUser = requireAdminAuth(req, res, hospitalId);
+    if (!authUser) return;
+
+    const pool = getPool();
     const questions = Array.isArray(body.questions) ? body.questions : [];
     const yesnoQuestions = Array.isArray(body.yesno_questions || body.yesno_data) ? (body.yesno_questions || body.yesno_data) : [];
     const settings = body.settings || {};

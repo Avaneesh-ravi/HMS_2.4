@@ -9,13 +9,24 @@ export function getEffectiveHospitalId(): string {
   return 'apollo-hospital';
 }
 
+export function getAdminAuthHeaders(): Record<string, string> {
+  try {
+    const token = sessionStorage.getItem('hms_admin_token');
+    if (token) return { Authorization: `Bearer ${token}` };
+  } catch (e) {}
+  return {};
+}
+
 export async function fetchHospitalResponses(hospitalId: string): Promise<any> {
   const isVercel = window.location.hostname.includes('vercel.app') || window.location.port !== '';
   let endpoint = isVercel ? `/api/get-responses?hospital_id=${hospitalId}` : `api/get-responses.php?hospital_id=${hospitalId}`;
   if (window.location.pathname.includes('api/frontend') || window.location.pathname.includes('api/backend')) {
     endpoint = `../get-responses.js?hospital_id=${hospitalId}`;
   }
-  const res = await fetch(endpoint);
+  const res = await fetch(endpoint, {
+    headers: { ...getAdminAuthHeaders() },
+    credentials: 'include'
+  });
   if (!res.ok) throw new Error(`HTTP error ${res.status}`);
   return await res.json();
 }
@@ -37,7 +48,8 @@ export async function saveOfficeUseAction(payload: {
     try {
       const res = await fetch(ep, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAdminAuthHeaders() },
+        credentials: 'include',
         body: JSON.stringify(payload)
       });
       if (res.ok) return await res.json();

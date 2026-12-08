@@ -442,25 +442,6 @@ INSERT INTO public.feedback_submission (submission_id, patient_id, hospital_id, 
 INSERT INTO public.feedback_submission (submission_id, patient_id, hospital_id, department_id, feedback_form_id, submission_date, status, created_at, updated_at) VALUES ('152', '160', 2, 73, '1', '2026-09-09T04:52:12.768Z', 'Reviewed', '2026-09-09T04:52:12.768Z', '2026-09-10T23:33:31.468Z') ON CONFLICT DO NOTHING;
 
 ----------------------------------------------------------------------------
--- Table structure and data for: feedbacks
-----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.feedbacks (
-    id INTEGER NOT NULL,
-    patient_id INTEGER NOT NULL,
-    hospital_id INTEGER NOT NULL,
-    q1_cleanliness CHARACTER VARYING(50) NOT NULL,
-    q2_staff_behavior CHARACTER VARYING(50) NOT NULL,
-    q3_doctor_care CHARACTER VARYING(50) NOT NULL,
-    rating INTEGER NOT NULL,
-    comments TEXT,
-    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT feedbacks_pkey PRIMARY KEY (id)
-);
-
--- Dumping data for table public.feedbacks (1 records)
-INSERT INTO public.feedbacks (id, patient_id, hospital_id, q1_cleanliness, q2_staff_behavior, q3_doctor_care, rating, comments, created_at) VALUES (1, 1, 1, 'Good', 'Polite', 'Satisfied', 4, '', '2026-07-04T06:20:23.000Z') ON CONFLICT DO NOTHING;
-
-----------------------------------------------------------------------------
 -- Table structure and data for: hospital
 ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.hospital (
@@ -503,25 +484,9 @@ CREATE TABLE IF NOT EXISTS public.hospital_admin (
 );
 
 -- Dumping data for table public.hospital_admin (3 records)
-INSERT INTO public.hospital_admin (hospital_admin_id, hospital_id, admin_name, email, username, password_hash, mobile, designation, role, status, created_at, updated_at) VALUES (1, 1, 'Rajendran S', 'rajendran.s1@example.com', '9402654235', 'e86f78a8a3caf0b60d8e74e5942aa6d86dc150cd3c03338aef25b7d2d7e3acc7', NULL, NULL, 'Hospital Admin', 'Active', '2026-07-02T06:25:33.000Z', '2026-07-07T23:41:27.000Z') ON CONFLICT DO NOTHING;
-INSERT INTO public.hospital_admin (hospital_admin_id, hospital_id, admin_name, email, username, password_hash, mobile, designation, role, status, created_at, updated_at) VALUES (2, 2, 'Kavitha M', 'kavitha.m2@example.com', '9116155940', 'e86f78a8a3caf0b60d8e74e5942aa6d86dc150cd3c03338aef25b7d2d7e3acc7', NULL, NULL, 'Hospital Admin', 'Active', '2026-07-02T06:25:33.000Z', '2026-07-08T00:49:02.000Z') ON CONFLICT DO NOTHING;
-INSERT INTO public.hospital_admin (hospital_admin_id, hospital_id, admin_name, email, username, password_hash, mobile, designation, role, status, created_at, updated_at) VALUES (3, 3, 'Suresh Babu', 'suresh.babu3@example.com', '9781618495', 'e86f78a8a3caf0b60d8e74e5942aa6d86dc150cd3c03338aef25b7d2d7e3acc7', NULL, NULL, 'Hospital Admin', 'Active', '2026-07-02T06:25:33.000Z', '2026-07-08T00:49:02.000Z') ON CONFLICT DO NOTHING;
-
-----------------------------------------------------------------------------
--- Table structure and data for: hospitals
-----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.hospitals (
-    id INTEGER NOT NULL,
-    name CHARACTER VARYING(255) NOT NULL,
-    location CHARACTER VARYING(255) NOT NULL,
-    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT hospitals_pkey PRIMARY KEY (id)
-);
-
--- Dumping data for table public.hospitals (3 records)
-INSERT INTO public.hospitals (id, name, location, created_at) VALUES (1, 'City General Hospital', 'Downtown', '2026-07-04T06:18:28.000Z') ON CONFLICT DO NOTHING;
-INSERT INTO public.hospitals (id, name, location, created_at) VALUES (2, 'Sunrise Medical Center', 'Westside', '2026-07-04T06:18:28.000Z') ON CONFLICT DO NOTHING;
-INSERT INTO public.hospitals (id, name, location, created_at) VALUES (3, 'Hope Clinic', 'Eastside', '2026-07-04T06:18:28.000Z') ON CONFLICT DO NOTHING;
+INSERT INTO public.hospital_admin (hospital_admin_id, hospital_id, admin_name, email, username, password_hash, mobile, designation, role, status, created_at, updated_at) VALUES (1, 1, 'Apollo Healthcare Center Admin', 'rajendran.s1@example.com', 'admin_apollo', '$2b$10$LpJBNhICnJtlSZlu1stQKuzV54vyKukJCOa.mb6AOUPYPlu2KWy4u', '9402654235', NULL, 'Hospital Admin', 'Active', '2026-07-02T06:25:33.000Z', '2026-07-07T23:41:27.000Z') ON CONFLICT DO NOTHING;
+INSERT INTO public.hospital_admin (hospital_admin_id, hospital_id, admin_name, email, username, password_hash, mobile, designation, role, status, created_at, updated_at) VALUES (2, 2, 'City Medical Centre Admin', 'kavitha.m2@example.com', 'admin_city', '$2b$10$zEoDCDGDEevZrPD7cENXKejH6CNSQ0pvE2aSDRiaVDzRL2q/4cCqO', '9116155940', NULL, 'Hospital Admin', 'Active', '2026-07-02T06:25:33.000Z', '2026-07-08T00:49:02.000Z') ON CONFLICT DO NOTHING;
+INSERT INTO public.hospital_admin (hospital_admin_id, hospital_id, admin_name, email, username, password_hash, mobile, designation, role, status, created_at, updated_at) VALUES (3, 3, 'Government Hospital Admin', 'suresh.babu3@example.com', 'admin_govt', '$2b$10$1Gaoa0ZueHYsYdDfz73iFuyiNct8wa.xQFkll5uRLdZJMGXV5kHI2', '9781618495', NULL, 'Hospital Admin', 'Active', '2026-07-02T06:25:33.000Z', '2026-07-08T00:49:02.000Z') ON CONFLICT DO NOTHING;
 
 ----------------------------------------------------------------------------
 -- Table structure and data for: patient
@@ -688,23 +653,6 @@ INSERT INTO public.patient (patient_id, patient_uuid, uhid, first_name, last_nam
 INSERT INTO public.patient (patient_id, patient_uuid, uhid, first_name, last_name, age, gender, mobile, p_email, address, city, pin_code, state, country, op_no, op_date, ip_no, admission_date, discharge_date, hospital_id, feedback_form_id) VALUES ('164', '6453aa5b-6ab9-4c2c-9422-6a8e6f112e1d', 'LRL1001', 'நந்தினி இளங்கோவன்', NULL, 26, 'Female', '9944036462', 'nandhini@logicresearchlabs.com', 'kumbakonam', 'Thanjavur', '613001', 'Tamil Nadu', 'India', 'OP32', NULL, NULL, NULL, NULL, 3, '1') ON CONFLICT DO NOTHING;
 INSERT INTO public.patient (patient_id, patient_uuid, uhid, first_name, last_name, age, gender, mobile, p_email, address, city, pin_code, state, country, op_no, op_date, ip_no, admission_date, discharge_date, hospital_id, feedback_form_id) VALUES ('165', 'f6f506b3-ebc2-4b4e-9f63-f15e29f87285', 'C11090001', 'Vel Murugan', NULL, 24, 'Male', '9843508848', NULL, 'Southeast street', 'Thanjavur', '613001', 'Tamil Nadu', 'India', '1487', NULL, NULL, NULL, NULL, 2, '1') ON CONFLICT DO NOTHING;
 INSERT INTO public.patient (patient_id, patient_uuid, uhid, first_name, last_name, age, gender, mobile, p_email, address, city, pin_code, state, country, op_no, op_date, ip_no, admission_date, discharge_date, hospital_id, feedback_form_id) VALUES ('166', 'bd4ea1ae-93bb-411b-9490-d85b1a361203', 'C11090002', 'Arun Kumar', NULL, 24, 'Male', '0123456789', NULL, 'East street', 'Chennai', '600001', 'Tamil Nadu', 'India', '1213456', NULL, NULL, NULL, NULL, 2, '1') ON CONFLICT DO NOTHING;
-
-----------------------------------------------------------------------------
--- Table structure and data for: patients
-----------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.patients (
-    id INTEGER NOT NULL,
-    hospital_id INTEGER NOT NULL,
-    full_name CHARACTER VARYING(255) NOT NULL,
-    mobile_number CHARACTER VARYING(15) NOT NULL,
-    email CHARACTER VARYING(255) DEFAULT NULL::character varying,
-    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT patients_pkey PRIMARY KEY (id)
-);
-
--- Dumping data for table public.patients (2 records)
-INSERT INTO public.patients (id, hospital_id, full_name, mobile_number, email, created_at) VALUES (1, 1, 'Avaneesh Ravi', '9842951881', 'avaneeshravi4084@gmail.com', '2026-07-04T06:20:00.000Z') ON CONFLICT DO NOTHING;
-INSERT INTO public.patients (id, hospital_id, full_name, mobile_number, email, created_at) VALUES (2, 1, 'Thangarajan R', '9443014942', 'rt.cse@kongu.edu', '2026-07-04T06:23:18.000Z') ON CONFLICT DO NOTHING;
 
 ----------------------------------------------------------------------------
 -- Table structure and data for: rating_question
@@ -1825,7 +1773,7 @@ CREATE TABLE IF NOT EXISTS public.system_admin (
 );
 
 -- Dumping data for table public.system_admin (1 records)
-INSERT INTO public.system_admin (admin_id, admin_name, email, username, password_hash, mobile, role, status, created_at, updated_at) VALUES (1, 'Super Administrator', 'admin@hospitalfeedback.com', 'admin', '$2y$10$P9fW6i5yHc.gDB/C7sYIgebX8IIEb/u/6G0kcljDnrLUU/ylE5A6y', '9876543210', 'SUPER_ADMIN', 'Active', '2026-07-02T04:58:36.000Z', '2026-07-02T04:58:36.000Z') ON CONFLICT DO NOTHING;
+INSERT INTO public.system_admin (admin_id, admin_name, email, username, password_hash, mobile, role, status, created_at, updated_at) VALUES (1, 'Super Administrator', 'admin@hospitalfeedback.com', 'admin', '$2b$10$MGEZ1dtSDhP8.wDjNfWLBeq1mrkf46KmJhToIc3AtSYqA7.PZYjqC', '9876543210', 'SUPER_ADMIN', 'Active', '2026-07-02T04:58:36.000Z', '2026-07-02T04:58:36.000Z') ON CONFLICT DO NOTHING;
 
 ----------------------------------------------------------------------------
 -- Table structure and data for: yesno_answer

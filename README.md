@@ -20,9 +20,10 @@ This application was engineered, architected, and refactored with the assistance
 
 The **Hospital Management System (HMS) Patient Feedback & Analytics Platform** is an enterprise-grade web application engineered to capture, aggregate, analyze, and act upon multi-departmental inpatient (IP) and outpatient (OP) patient experiences in real time.
 
-It supports dual deployment modes:
-- **Cloud Mode (Recommended)**: Hosted on **Vercel** with Node.js Serverless Functions and a managed **Supabase PostgreSQL** cloud database.
-- **Local Intranet Mode**: Deployed on hospital on-premise **XAMPP / Apache / PHP / PostgreSQL / MySQL** networks.
+It runs on a modern cloud-native serverless architecture:
+- **Frontend**: React 18 + TypeScript + Vite SPA (`frontend_source/`, synced to `public/`).
+- **Cloud Backend**: Hosted on **Vercel** with Node.js Serverless Functions (`api/*.js`) using JWT + `bcryptjs` authentication.
+- **Cloud Database**: Managed **Supabase PostgreSQL** accessed securely via SSL connection pooling (`pg.Pool`).
 
 ---
 
@@ -47,8 +48,8 @@ The application digitizes the official 5-page hospital patient feedback & qualit
   - **OTP & Email Security**: Verify OTP button is disabled until a valid 6-digit numeric OTP is entered; Email verification and sending actions are blocked until standard RFC email syntax is satisfied.
 - **UHID Auto-Lookup**: Patient identity verification via `/api/get-patient` pre-filling patient records.
 - **Office Use Persistence Across Refresh**: Complete multi-layer persistence (`React state` + `localStorage.hms_saved_office_use` + `localStorage.hms_new_submissions` + PostgreSQL `complaint_review` table) ensuring all 5 audit fields and `Resolved ✓` badges remain populated across page refreshes.
-- **Session Protection & Anti-Tampering**: URL parameters strictly verified against authenticated `sessionStorage`; alphanumeric hospital codes (`apl-8092`, `cmc-4719`, `gov-3185`) prevent form tampering or hospital hopping without credentials.
-- **Distinct Hospital Admin Authentication**: Unique credentials and passwords per hospital (`Apollo@Admin8092`, `City@Admin4719`, `Govt@Admin3185`) with cross-hospital lockout.
+- **JWT Session Protection & Anti-Tampering**: URL parameters and admin API routes are strictly verified via signed HS256 JWTs (`HttpOnly` cookies + `Authorization: Bearer` headers) backed by `hospital_admin` and `system_admin` database tables (`bcryptjs`), preventing client-side tampering or cross-hospital access.
+- **Distinct Hospital Admin Authentication**: Database-verified unique credentials per hospital with strict cross-hospital isolation (`apl-8092`, `cmc-4719`, `gov-3185`).
 - **Native Excel Unicode Export**: Zero mojibake Tamil export rendering clean fonts and star ratings in both Microsoft Excel on Windows and Google Sheets.
 - **Dynamic Department Ratings**: Interactive 5-star scales and animated emoji rating cards.
 - **Yes / No Service Inquiries**: Binary questions for cleanliness, cost transparency, and doctor treatment.
@@ -66,10 +67,9 @@ The application digitizes the official 5-page hospital patient feedback & qualit
 |---|---|
 | **Frontend Framework** | React 18, TypeScript, Vite, Tailwind CSS v4, Lucide Icons, Sonner (Toasts) |
 | **Interactivity** | `@dnd-kit/core`, `@dnd-kit/sortable` (Drag and Drop) |
-| **Cloud Backend** | Vercel Serverless Functions (`api/*.js`), Node.js |
-| **Cloud Database** | PostgreSQL (Hosted on Supabase with SSL pooling) |
-| **Local Backend** | PHP 7.4 / 8.x (PHP 7.4+ Compatible), Apache (XAMPP compatibility proxies in `backend/`) |
-| **Build & Asset Sync** | Vite + `sync-dist.js` (Multi-target asset synchronization) |
+| **Cloud Backend** | Vercel Serverless Functions (`api/*.js`), Node.js, `jsonwebtoken`, `bcryptjs` |
+| **Cloud Database** | PostgreSQL (Hosted on Supabase with SSL pooling via `pg`) |
+| **Build & Asset Sync** | Vite + `frontend_source/sync-dist.js` (Multi-target asset synchronization) |
 
 ---
 
@@ -78,48 +78,46 @@ The application digitizes the official 5-page hospital patient feedback & qualit
 ```plaintext
 HMS_V6.6/
 ├── api/                           # Vercel Serverless API Functions (Node.js)
-│   ├── db.js                      # Centralized PostgreSQL Connection Pool
+│   ├── _lib/                      # Shared server helpers (auth.js, db.js, store.js, fallback_data.js)
 │   ├── get-hospitals.js           # Hospital Profile & Branding Endpoint
 │   ├── get-patient.js             # Patient Verification & UHID Lookup
 │   ├── get-questions.js           # Dynamic Question Registry API
-│   ├── get-responses.js           # Submissions & Complaint Review Fetch API
-│   ├── login-ajax.js              # Admin Authentication API
-│   ├── save-office-use.js         # Office Complaint Resolution & Actions API
-│   ├── save-questions.js          # Dynamic Question CRUD API
+│   ├── get-responses.js           # [Admin JWT] Submissions & Complaint Review Fetch API
+│   ├── login-ajax.js              # DB-only Auth, JWT Issuance, Session Check & Logout API
+│   ├── save-branding.js           # [Admin JWT] Hospital Branding Save API
+│   ├── save-office-use.js         # [Admin JWT] Office Complaint Resolution & Actions API
+│   ├── save-questions.js          # [Admin JWT] Dynamic Question CRUD API
 │   └── submit-feedback.js         # Patient Feedback Submission Ingestion API
 ├── archive/                       # Archived Test & Diagnostic Scripts
 │   └── test_scripts/              # Historical test and diagnostic PHP/JS scripts
-├── backend/                       # Local PHP/XAMPP Integration
-│   ├── admin/                     # Dashboard & Login PHP Proxies
-│   └── config/                    # Local Database Config
 ├── frontend/                      # Compiled Production Assets (Synced from Vite)
 ├── frontend_source/               # React + TypeScript Source Code
 │   ├── src/
 │   │   ├── app/
 │   │   │   ├── components/
 │   │   │   │   ├── admin/         # Modular Admin Subcomponents (Sidebar, Header, Modal)
-│   │   │   │   ├── common/        # Shared Reusable UI Controls (Stars, Emojis, Toggles)
 │   │   │   │   ├── AdminDashboard.tsx   # Admin Coordinator Component
-│   │   │   │   ├── HospitalSelection.tsx# Hospital Picker Component
+│   │   │   │   ├── HospitalSelection.tsx# Hospital Picker & Portal Login Component
+│   │   │   │   ├── EmojiRating.tsx, StarRating.tsx, FeedbackCard.tsx, etc.
 │   │   │   │   └── WelcomePage.tsx      # Welcome Screen Component
 │   │   │   ├── App.tsx            # Patient Feedback Wizard Coordinator
 │   │   │   └── real_db_data.ts    # Seed & Fallback Mock Data
-│   │   ├── services/              # API Client & Export Logic
-│   │   │   ├── api.service.ts     # Centralized HTTP Client
+│   │   ├── services/              # API Client, Print & Export Logic
+│   │   │   ├── api.service.ts     # Auth headers & HTTP Client
 │   │   │   ├── export.service.ts  # Structured CSV/Excel Export Engine
+│   │   │   ├── printService.ts    # A4 Full-Width Print Generator
 │   │   │   └── index.ts
 │   │   ├── types/                 # Shared TypeScript Type Definitions
-│   │   │   ├── admin.types.ts
-│   │   │   ├── feedback.types.ts
-│   │   │   ├── office-use.types.ts
-│   │   │   └── index.ts
 │   │   └── styles/                # CSS & Print Style Rules
-├── public/                        # Static Assets & Public Index
-├── database_schema.sql            # Complete PostgreSQL Database Schema Dump
-├── database_dump_with_data.sql    # Complete Database Dump (Schema + Live Data Records)
+│   └── sync-dist.js               # Build-time multi-target asset sync script
+├── public/                        # Static Assets & Public Index (served by Vercel)
+├── .env.example                   # Required Environment Variables template
+├── database_schema.sql            # Complete PostgreSQL Database Schema (18 active tables)
+├── database_dump_with_data.sql    # Complete Database Dump (Schema + Seed/Live Records)
+├── database_migration_cleanup.sql # One-time migration to drop duplicate tables & upgrade bcrypt hashes
+├── AI_DEVELOPMENT_CONTEXT.md      # Architecture, invariants & AI prompt guide
 ├── TOI_DOCUMENT.md                # Official Transfer of Information (TOI) Handover Manual
-├── TEST_REPORTS_AND_CORRECTIONS.md# Complete QA Defect Tracking & Resolution Matrix (31/31 Fixed)
-├── sync-dist.js                   # Build-time multi-target asset sync script
+├── TEST_REPORTS_AND_CORRECTIONS.md# Complete QA Defect Tracking & Resolution Matrix
 ├── vercel.json                    # Vercel Routing & Serverless Configuration
 └── README.md                      # Project Documentation (This File)
 ```
@@ -179,35 +177,35 @@ Follow this step-by-step guide to set up, run, and deploy this project from scra
    cd HMS_2.4
    ```
 
-2. **Configure Database Connection**:
-   - Open [`api/db.js`](./api/db.js) in your code editor.
-   - Verify or update the connection credentials with your Supabase details:
-     ```javascript
-     host: process.env.DB_HOST || 'YOUR_SUPABASE_HOST',
-     port: parseInt(process.env.DB_PORT || '5432', 10),
-     database: process.env.DB_NAME || 'postgres',
-     user: process.env.DB_USER || 'YOUR_SUPABASE_USER',
-     password: process.env.DB_PASS || 'YOUR_SUPABASE_PASSWORD',
+2. **Configure Environment Variables**:
+   - Copy [`.env.example`](./.env.example) to `.env` in the repository root and fill in your Supabase PostgreSQL details and `JWT_SECRET` (never commit `.env` or hardcode credentials in [`api/_lib/db.js`](./api/_lib/db.js)):
+     ```env
+     DB_HOST=aws-0-ap-northeast-1.pooler.supabase.com
+     DB_PORT=5432
+     DB_NAME=postgres
+     DB_USER=postgres.your_project_ref
+     DB_PASS=your_supabase_database_password
+     JWT_SECRET=your_long_random_jwt_secret
      ```
 
-3. **Install Frontend Dependencies & Run Locally**:
+3. **Install Dependencies & Run Locally**:
    ```bash
-   # Navigate into the frontend_source folder
-   cd frontend_source
-
-   # Install all packages
+   # Install root serverless dependencies (pg, jsonwebtoken, bcryptjs)
    npm install
 
-   # Start the local development server with hot-reload
-   npm run dev
+   # Install frontend packages
+   npm --prefix frontend_source install
+
+   # Start the frontend dev server (or `vercel dev` for full API + frontend)
+   npm --prefix frontend_source run dev
    ```
-   - Open your browser at `http://localhost:5173/` (or the URL shown in terminal).
+   - Open your browser at `http://localhost:5173/` (or `http://localhost:3000/` when using `vercel dev`).
 
 4. **Build Production Assets**:
    ```bash
    npm run build
    ```
-   *This automatically bundles the React code and syncs assets to `frontend/`, `api/frontend/`, and `public/`.*
+   *This compiles the React code in `frontend_source/` and syncs assets to `frontend/` and `public/`.*
 
 ---
 
@@ -220,43 +218,33 @@ Follow this step-by-step guide to set up, run, and deploy this project from scra
    - Select your cloned repository `HMS_2.4`.
 3. **Configure Environment Variables in Vercel**:
    - Before clicking Deploy, expand the **Environment Variables** section.
-   - Add the following keys with your Supabase credentials:
+   - Add the following keys:
      | Name | Value |
      |---|---|
      | `DB_HOST` | Your Supabase Host (e.g. `aws-0-ap-northeast-1.pooler.supabase.com`) |
      | `DB_PORT` | `5432` |
      | `DB_NAME` | `postgres` |
-     | `DB_USER` | Your Supabase User (e.g. `postgres.oeithmuipahqhaoznznd`) |
+     | `DB_USER` | Your Supabase User (`postgres.<project_ref>`) |
      | `DB_PASS` | Your Supabase Database Password |
+     | `JWT_SECRET` | Strong random 32+ character signing key |
 4. **Deploy**:
-   - Click **Deploy**. Vercel will build the project in ~1 minute and provide a live URL (e.g., `https://hms-2-4.vercel.app`).
-
----
-
-### Step 5: (Optional) Local XAMPP Setup (Intranet / Offline Mode)
-
-1. Download and install **XAMPP** from [apachefriends.org](https://www.apachefriends.org/).
-2. Move the project folder into `c:\xampp\htdocs\HMS_V6.6`.
-3. Open **XAMPP Control Panel** and start **Apache**.
-4. Access:
-   - **Feedback Form**: `http://localhost/HMS_V6.6/frontend/feedback-form.php?hospital_id=apollo-hospital`
-   - **Admin Portal**: `http://localhost/HMS_V6.6/backend/admin/login.php`
+   - Click **Deploy**. Vercel will build the project and provide a live URL (e.g., `https://hms-2-4.vercel.app`).
 
 ---
 
 ## ❓ Frequently Asked Questions & Troubleshooting
 
 ### 1. "Office Use details disappearing after refresh"
-- **Status**: **Fixed in V6.6**. The application now uses synchronized multi-tier persistence across React memory, `localStorage.hms_saved_office_use`, `localStorage.hms_new_submissions`, and Supabase `complaint_review` table with automatic database migration.
+- **Status**: **Fixed in V6.6**. The application now uses synchronized multi-tier persistence across React memory, `localStorage.hms_saved_office_use`, `localStorage.hms_new_submissions`, and Supabase `complaint_review` table.
 
 ### 2. "Database connection error / Connection timeout"
-- **Fix**: Ensure your computer has active internet access to reach Supabase. Verify the password in [`api/db.js`](./api/db.js) or Vercel Environment Variables.
+- **Fix**: Ensure your computer has active internet access to reach Supabase and verify `DB_HOST`, `DB_USER`, `DB_PASS`, and `JWT_SECRET` are set in `.env` (local) or Vercel Environment Variables (cloud).
 
 ### 3. "Port 5173 is already in use"
 - **Fix**: Vite will automatically switch to port 5174 (`http://localhost:5174/`). Or stop existing Node processes in Task Manager.
 
 ### 4. "Changes in frontend_source are not reflecting"
-- **Fix**: Run `npm run build` inside `frontend_source/` so `sync-dist.js` updates the static asset directories.
+- **Fix**: Run `npm run build` at the repository root so `sync-dist.js` updates `frontend/` and `public/`.
 
 ---
 

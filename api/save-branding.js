@@ -1,5 +1,6 @@
 import { query } from './_lib/db.js';
 import { SAVED_BRANDING_BY_HOSPITAL } from './_lib/store.js';
+import { requireAdminAuth } from './_lib/auth.js';
 
 function resolveHospitalId(rawId) {
   const str = String(rawId || '').toLowerCase().trim();
@@ -35,9 +36,10 @@ function parseMultipart(buffer, boundary) {
 }
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Origin', req.headers?.origin || '*');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -84,10 +86,14 @@ export default async function handler(req, res) {
 
     body = body || {};
     const hospitalId = resolveHospitalId(body.hospital_id || req.query.hospital_id || '1');
+    const authUser = requireAdminAuth(req, res, hospitalId);
+    if (!authUser) return;
+
     const hospitalName = body.hospitalName || body.name || '';
     const address = body.address || body.address1 || '';
     const contactNumber = body.contactNumber || body.mobile || body.phone || '';
     const email = body.email || '';
+    const logo = body.logo || '';
     const brandData = {
       hospital_id: hospitalId,
       hospitalName,

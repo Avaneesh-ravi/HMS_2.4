@@ -120,22 +120,6 @@ CREATE TABLE IF NOT EXISTS public.feedback_submission (
 );
 
 -- -------------------------------------------------------------------------
--- Table structure for: feedbacks
--- -------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.feedbacks (
-    id INTEGER NOT NULL,
-    patient_id INTEGER NOT NULL,
-    hospital_id INTEGER NOT NULL,
-    q1_cleanliness CHARACTER VARYING(50) NOT NULL,
-    q2_staff_behavior CHARACTER VARYING(50) NOT NULL,
-    q3_doctor_care CHARACTER VARYING(50) NOT NULL,
-    rating INTEGER NOT NULL,
-    comments TEXT,
-    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT feedbacks_pkey PRIMARY KEY (id)
-);
-
--- -------------------------------------------------------------------------
 -- Table structure for: hospital
 -- -------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.hospital (
@@ -173,17 +157,6 @@ CREATE TABLE IF NOT EXISTS public.hospital_admin (
 );
 
 -- -------------------------------------------------------------------------
--- Table structure for: hospitals
--- -------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.hospitals (
-    id INTEGER NOT NULL,
-    name CHARACTER VARYING(255) NOT NULL,
-    location CHARACTER VARYING(255) NOT NULL,
-    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT hospitals_pkey PRIMARY KEY (id)
-);
-
--- -------------------------------------------------------------------------
 -- Table structure for: patient
 -- -------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.patient (
@@ -209,19 +182,6 @@ CREATE TABLE IF NOT EXISTS public.patient (
     hospital_id INTEGER,
     feedback_form_id BIGINT,
     CONSTRAINT patient_pkey PRIMARY KEY (patient_id)
-);
-
--- -------------------------------------------------------------------------
--- Table structure for: patients
--- -------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.patients (
-    id INTEGER NOT NULL,
-    hospital_id INTEGER NOT NULL,
-    full_name CHARACTER VARYING(255) NOT NULL,
-    mobile_number CHARACTER VARYING(15) NOT NULL,
-    email CHARACTER VARYING(255) DEFAULT NULL::character varying,
-    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT patients_pkey PRIMARY KEY (id)
 );
 
 -- -------------------------------------------------------------------------

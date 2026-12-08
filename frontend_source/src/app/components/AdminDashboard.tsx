@@ -513,6 +513,14 @@ const filterResponsesByHospital = (list: any[], targetHid: number | string): any
   });
 };
 
+const getAuthHeaders = (): Record<string, string> => {
+  try {
+    const token = sessionStorage.getItem('hms_admin_token');
+    if (token) return { Authorization: `Bearer ${token}` };
+  } catch (e) {}
+  return {};
+};
+
 const getEffectiveHospitalId = () => {
   try {
     const urlParams = new URLSearchParams(window.location.search);
@@ -943,7 +951,7 @@ export function AdminDashboard({
 
       for (const ep of endpoints) {
         try {
-          const res = await fetch(ep, { credentials: 'include' });
+          const res = await fetch(ep, { headers: { ...getAuthHeaders() }, credentials: 'include' });
           if (res.ok) {
             const json = await res.json();
             if (json && json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -1115,7 +1123,7 @@ export function AdminDashboard({
       ];
       for (const ep of endpoints) {
         try {
-          const res = await fetch(ep, { credentials: 'include' });
+          const res = await fetch(ep, { headers: { ...getAuthHeaders() }, credentials: 'include' });
           if (res.ok) {
             const data = await res.json();
             if (data && data.success) {
@@ -1238,7 +1246,8 @@ export function AdminDashboard({
         try {
           const response = await fetch(ep, {
             method: 'POST',
-            credentials: 'same-origin',
+            headers: { ...getAuthHeaders() },
+            credentials: 'include',
             body: formData
           });
           if (response.ok) {
@@ -1386,8 +1395,8 @@ export function AdminDashboard({
         try {
           const response = await fetch(ep, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+            credentials: 'include',
             body: JSON.stringify(payload)
           });
           if (response.ok) {
@@ -2510,8 +2519,8 @@ export function AdminDashboard({
                                   try {
                                     const res = await fetch(ep, {
                                       method: 'POST',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      credentials: 'same-origin',
+                                      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+                                      credentials: 'include',
                                       body: JSON.stringify(payload)
                                     });
                                     if (res.ok) break;
@@ -2560,8 +2569,8 @@ export function AdminDashboard({
                                     try {
                                       const res = await fetch(ep, {
                                         method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        credentials: 'same-origin',
+                                        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+                                        credentials: 'include',
                                         body: JSON.stringify(payload)
                                       });
                                       if (res.ok) break;
@@ -4584,7 +4593,8 @@ export function AdminDashboard({
                                 try {
                                   await fetch(ep, {
                                     method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
+                                    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+                                    credentials: 'include',
                                     body: JSON.stringify(payload)
                                   });
                                 } catch (e) {}
@@ -4600,7 +4610,7 @@ export function AdminDashboard({
                                 fd.append('corrective_action', nextData.correctiveAction);
                                 fd.append('preventive_action', nextData.preventiveAction);
                                 fd.append('incharge_name', nextData.inchargeName);
-                                await fetch(getApiUrl('save-office-use.php'), { method: 'POST', body: fd, credentials: 'same-origin' });
+                                await fetch(getApiUrl('save-office-use.php'), { method: 'POST', headers: { ...getAuthHeaders() }, body: fd, credentials: 'include' });
                               } catch (e) {}
                             } catch (err) {
                               console.error('Save office use error:', err);
@@ -4848,7 +4858,8 @@ export function AdminDashboard({
                       try {
                         await fetch(ep, {
                           method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
+                          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+                          credentials: 'include',
                           body: JSON.stringify(payload)
                         });
                       } catch (e) {}
@@ -4864,7 +4875,7 @@ export function AdminDashboard({
                       fd.append('corrective_action', nextData.correctiveAction);
                       fd.append('preventive_action', nextData.preventiveAction);
                       fd.append('incharge_name', nextData.inchargeName);
-                      await fetch(getApiUrl('save-office-use.php'), { method: 'POST', body: fd, credentials: 'same-origin' });
+                      await fetch(getApiUrl('save-office-use.php'), { method: 'POST', headers: { ...getAuthHeaders() }, body: fd, credentials: 'include' });
                     } catch (e) {}
                   } catch (err) {
                     console.error('Save office use error:', err);
