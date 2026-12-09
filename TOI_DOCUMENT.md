@@ -98,15 +98,14 @@ HMS_V6.6/
 - **`AdminDashboard.tsx`** depends on `admin/AdminHeader.tsx`, `admin/AdminSidebar.tsx`, `admin/OfficeUseModal.tsx`, `services/export.service.ts`, `services/printService.ts`, `services/api.service.ts`, `@dnd-kit/*`, `recharts`, and sends authenticated JWT requests (`Authorization: Bearer` + `credentials: 'include'`) to `/api/get-responses`, `/api/save-questions`, `/api/save-branding`, and `/api/save-office-use`.
 - **`api/*.js`** depend on `api/_lib/db.js` (`pg`), `api/_lib/auth.js` (`jsonwebtoken`), `bcryptjs` (in `login-ajax.js`), and `api/_lib/store.js` / `api/_lib/fallback_data.js`.
 
-### Obsolete / Unused Files Removed & Non-Runtime Folders
-- **Removed obsolete/broken files**:
+### Obsolete / Unused Files Removed
+- **Removed obsolete/unused files & directories**:
   - `router.php`, `backend/` (`backend/admin/login.php`, `backend/admin/dashboard.php`, `backend/config/database.php`), and `frontend_source/scratch.php` — legacy XAMPP PHP stubs referencing non-existent `api/router.php` and `api/backend/` paths; replaced completely by `api/*.js`.
   - `frontend/assets/css/style.css` and `frontend/assets/js/main.js` — unused legacy static files not referenced by `index.html`.
+  - `archive/test_scripts/`, `scratch/`, and `screenshots/` — historical diagnostic scripts, temporary Puppeteer test scripts, and QA reference screenshots removed to keep the repository clean.
   - Unused duplicate database tables (`hospitals`, `patients`, `feedbacks`) — removed from `database_schema.sql`, `database_dump_with_data.sql`, and dropped via `database_migration_cleanup.sql`. Zero API handlers query them; the active tables are singular `hospital`, `patient`, and `feedback_submission`.
-- **Archived / Non-Runtime Folders (safe to delete if not needed for historical reference)**:
-  - `archive/test_scripts/`: Historical PHP/JS diagnostic scripts.
-  - `HMS_V2.2/` (gitignored): Legacy snapshot folder.
-  - `scratch/` and `screenshots/`: Local Puppeteer verification scripts and QA reference screenshots.
+- **Local-only Snapshot (gitignored)**:
+  - `HMS_V2.2/` (ignored via `.gitignore`, not pushed to GitHub/Vercel).
 
 ---
 

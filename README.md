@@ -88,8 +88,6 @@ HMS_V6.6/
 │   ├── save-office-use.js         # [Admin JWT] Office Complaint Resolution & Actions API
 │   ├── save-questions.js          # [Admin JWT] Dynamic Question CRUD API
 │   └── submit-feedback.js         # Patient Feedback Submission Ingestion API
-├── archive/                       # Archived Test & Diagnostic Scripts
-│   └── test_scripts/              # Historical test and diagnostic PHP/JS scripts
 ├── frontend/                      # Compiled Production Assets (Synced from Vite)
 ├── frontend_source/               # React + TypeScript Source Code
 │   ├── src/
