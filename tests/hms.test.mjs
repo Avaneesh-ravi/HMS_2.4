@@ -1474,4 +1474,39 @@ describe('7. Phase 2D Security Hardening & Code Consolidation', () => {
       globalThis.localStorage = origLocalStorage;
     }
   });
+
+  it('api/_lib/db.js preserves ssl: { rejectUnauthorized: false } when DATABASE_URL sets sslmode=require', async () => {
+    const origDatabaseUrl = process.env.DATABASE_URL;
+    try {
+      const realDb = await import(`${apiUrl('_lib/db.js')}?real=1`);
+      const { default: pg } = await import('pg');
+
+      const reqCfg = realDb.getDatabaseUrlSslConfig(
+        'postgresql://postgres.stgref:placeholder@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true'
+      );
+      assert.equal(
+        reqCfg.connectionString,
+        'postgresql://postgres.stgref:placeholder@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true'
+      );
+      assert.deepEqual(reqCfg.ssl, { rejectUnauthorized: false });
+
+      const disabledCfg = realDb.getDatabaseUrlSslConfig(
+        'postgresql://postgres:local@127.0.0.1:5432/postgres?sslmode=disable'
+      );
+      assert.equal(disabledCfg.ssl, false);
+
+      process.env.DATABASE_URL =
+        'postgresql://postgres.stgref:placeholder@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require';
+      const pool = realDb.getPool();
+      const client = new pg.Client(pool.options);
+      assert.deepEqual(client.connectionParameters.ssl, { rejectUnauthorized: false });
+      await pool.end();
+    } finally {
+      if (origDatabaseUrl === undefined) {
+        delete process.env.DATABASE_URL;
+      } else {
+        process.env.DATABASE_URL = origDatabaseUrl;
+      }
+    }
+  });
 });

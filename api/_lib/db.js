@@ -3,13 +3,51 @@ const { Pool } = pg;
 
 let pool = null;
 
+export function getDatabaseUrlSslConfig(rawConnectionString) {
+  const trimmed = String(rawConnectionString || '').trim();
+  if (!trimmed) {
+    return { connectionString: trimmed, ssl: { rejectUnauthorized: false } };
+  }
+
+  try {
+    const parsedUrl = new URL(trimmed);
+    const sslMode = (parsedUrl.searchParams.get('sslmode') || '').trim().toLowerCase();
+    const sslParam = (parsedUrl.searchParams.get('ssl') || '').trim().toLowerCase();
+    if (sslMode === 'disable' || sslParam === 'false' || sslParam === '0') {
+      return { connectionString: trimmed, ssl: false };
+    }
+    // Remove sslmode/ssl params so pg-connection-string does not override ssl: { rejectUnauthorized: false } with {}
+    parsedUrl.searchParams.delete('sslmode');
+    parsedUrl.searchParams.delete('ssl');
+    return {
+      connectionString: parsedUrl.toString(),
+      ssl: { rejectUnauthorized: false }
+    };
+  } catch (_) {
+    const hasDisabledSsl = /(?:^|[?&])(?:sslmode=disable|ssl=(?:false|0))(?:&|$)/i.test(trimmed);
+    if (hasDisabledSsl) {
+      return { connectionString: trimmed, ssl: false };
+    }
+    const stripped = trimmed
+      .replace(/([?&])(?:sslmode|ssl)=[^&#]*(&?)/gi, (_, prefix, trailing) =>
+        prefix === '?' && trailing ? '?' : trailing ? prefix : ''
+      )
+      .replace(/[?&]$/, '');
+    return {
+      connectionString: stripped,
+      ssl: { rejectUnauthorized: false }
+    };
+  }
+}
+
 export function getPool() {
   if (!pool) {
     const connectionString = process.env.DATABASE_URL;
     if (connectionString) {
+      const urlConfig = getDatabaseUrlSslConfig(connectionString);
       pool = new Pool({
-        connectionString,
-        ssl: { rejectUnauthorized: false },
+        connectionString: urlConfig.connectionString,
+        ssl: urlConfig.ssl,
         max: 10,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 30000,
