@@ -13,6 +13,11 @@ export interface AdminDashboardProps {
   onClose: () => void;
   onLogout: () => void;
   onBrandingUpdate: (branding: BrandingSettings) => void;
+  onQuestionsChange?: (questions: any[]) => void;
+  onYesNoQuestionsChange?: (questions: any[]) => void;
+  onDepartmentsChange?: (departments: any[]) => void;
+  onLayoutModeChange?: (mode: '1-column' | '2-column') => void;
+  onCombinePagesChange?: (combine: boolean) => void;
   currentBranding: BrandingSettings;
 }
 

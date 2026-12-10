@@ -1,13 +1,3 @@
-import { 
-  REAL_DB_RESPONSES, 
-  REAL_DB_QUESTIONS, 
-  REAL_DB_YESNO, 
-  REAL_DB_DEPARTMENTS, 
-  REAL_DB_QUESTIONS_BY_HOSPITAL, 
-  REAL_DB_YESNO_BY_HOSPITAL, 
-  REAL_DB_DEPARTMENTS_BY_HOSPITAL 
-} from './real_db_data';
-// @ts-nocheck
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Building2, UserCircle, Phone, Mail, MapPin, Calendar,
@@ -32,138 +22,58 @@ import { Toaster } from 'sonner';
 import DatePicker from 'react-datepicker';
 import 'react-datepicker/dist/react-datepicker.css';
 import '../styles/datepicker.css';
-
-interface PatientInfo {
-  uhid: string;
-  firstName: string;
-  lastName: string;
-  age: string;
-  gender: string;
-  mobile: string;
-  mobileOtpSent: boolean;
-  mobileOtp: string;
-  mobileVerified: boolean;
-  email: string;
-  emailOtpSent: boolean;
-  emailOtp: string;
-  emailVerified: boolean;
-  city: string;
-  state: string;
-  country: string;
-  pincode: string;
-  address: string;
-  visitType: 'OP' | 'IP' | '';
-  opNo: string;
-  opDate: Date | null;
-  ipNo: string;
-  ipDate: Date | null;
-  admissionDate: Date | null;
-  dischargeDate: Date | null;
-}
-
-interface FeedbackRatings {
-  reception: number;
-  admission: number;
-  billing: number;
-  doctor: number;
-  nursing: number;
-  pharmacy: number;
-  lab: number;
-  insurance: number;
-  food: number;
-  physiotherapy: number;
-  bloodBank: number;
-  cleanliness: number;
-  overall: number;
-}
-
-interface Question {
-  id: string;
-  category: string;
-  label: string;
-  tamilLabel: string;
-  ratingMode: string;
-  backgroundColor: string;
-}
-
-interface YesNoQuestions {
-  cleanlinessIssue: boolean | null;
-  cleanlinessIssueDetails: string;
-  costExplained: boolean | null;
-  costExplainedDetails: string;
-  wouldRecommend: boolean | null;
-  wouldRecommendDetails: string;
-}
-
-interface Appreciation {
-  id: number;
-  name: string;
-  department: string;
-  note: string;
-}
-
-interface WhyChooseUs {
-  selfDecision: boolean;
-  advertisement: boolean;
-  friendsRelatives: boolean;
-  corporate: boolean;
-  employee: boolean;
-  referralDoctor: boolean;
-  others: boolean;
-}
-
-interface BrandingSettings {
-  logo: string;
-  hospitalName: string;
-  address: string;
-  contactNumber: string;
-  email: string;
-}
+import {
+  HospitalOption,
+  PatientInfo,
+  FeedbackRatings,
+  Question,
+  Appreciation,
+  WhyChooseUs,
+  BrandingSettings
+} from '../types';
+import {
+  fetchHospitalsList,
+  fetchSessionStatus,
+  fetchQuestionsConfig,
+  fetchPatientLookup,
+  logoutAccount,
+  submitFeedbackForm,
+  loginAccount
+} from '../services';
 
 export default function App() {
   const [currentStep, setCurrentStep] = useState(0);
   const [language, setLanguage] = useState<'en' | 'ta'>('ta');
   
   // Hospital Selection state
-  interface SelectedHospital {
-    id: number;
-    name: string;
-    logo: string | null;
-    address: string | null;
-    contactNumber: string | null;
-  }
-  const [selectedHospital, setSelectedHospital] = useState<SelectedHospital | null>(null);
+  const [selectedHospital, setSelectedHospital] = useState<HospitalOption | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   
   const [branding, setBranding] = useState<BrandingSettings>(() => {
     try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const raw = urlParams.get('hospital_id') || urlParams.get('id') || localStorage.getItem('selected_hospital_id') || '1';
-      const s = String(raw).toLowerCase().trim();
-      let hid = 1;
-      if (s === '2' || s.includes('cmc') || s.includes('city')) hid = 2;
-      else if (s === '3' || s.includes('gov') || s.includes('gh')) hid = 3;
-
-      const savedBranding = localStorage.getItem(`hms_branding_hospital_${hid}`);
-      if (savedBranding) {
-        const parsed = JSON.parse(savedBranding);
-        if (parsed && (parsed.hospitalName || parsed.address)) {
-          return {
-            logo: parsed.logo || '',
-            hospitalName: parsed.hospitalName || (hid === 1 ? 'Apollo Healthcare Center' : hid === 2 ? 'City Medical Centre' : 'Government Hospital'),
-            address: parsed.address || '',
-            contactNumber: parsed.contactNumber || '',
-            email: parsed.email || ''
-          };
+      const hid = localStorage.getItem('selected_hospital_id');
+      if (hid) {
+        const savedBranding = localStorage.getItem(`hms_branding_hospital_${hid}`);
+        if (savedBranding) {
+          const parsed = JSON.parse(savedBranding);
+          if (parsed && (parsed.hospitalName || parsed.address)) {
+            return {
+              logo: parsed.logo || '',
+              hospitalName: parsed.hospitalName || 'Healthcare Center',
+              address: parsed.address || '',
+              contactNumber: parsed.contactNumber || '',
+              email: parsed.email || ''
+            };
+          }
         }
       }
     } catch (e) {}
     return {
       logo: '',
-      hospitalName: 'Apollo Healthcare Center',
-      address: '123 Health Street, Chennai - 600001',
-      contactNumber: '+91 44 1234 5678',
-      email: 'contact@apollo.com'
+      hospitalName: 'Healthcare Center',
+      address: '',
+      contactNumber: '',
+      email: ''
     };
   });
   const [showAdminDashboard, setShowAdminDashboard] = useState<boolean>(() => {
@@ -481,77 +391,64 @@ export default function App() {
     overall: 0,
   });
 
-  const getInitialHospitalCode = () => {
+  const getInitialHospitalCacheKey = () => {
     try {
+      const saved = localStorage.getItem('selected_hospital_id');
+      if (saved && /^\d+$/.test(saved.trim())) return saved.trim();
       const urlParams = new URLSearchParams(window.location.search);
-      const raw = urlParams.get('hospital_id') || urlParams.get('id') || localStorage.getItem('selected_hospital_id') || '1';
-      const s = String(raw).toLowerCase().trim();
-      if (s === '2' || s.includes('cmc') || s.includes('city')) return '2';
-      if (s === '3' || s.includes('gov') || s.includes('gh')) return '3';
-      return '1';
-    } catch (e) {
-      return '1';
-    }
+      const raw = urlParams.get('hospital_id') || urlParams.get('id') || '';
+      if (/^\d+$/.test(raw.trim())) return raw.trim();
+    } catch (e) {}
+    return '';
   };
 
-  const initialHid = getInitialHospitalCode();
-  const initialHidNum = parseInt(initialHid, 10) || 1;
+  const initialHid = getInitialHospitalCacheKey();
 
   const [questions, setQuestions] = useState<Question[]>(() => {
     try {
-      const savedHosp = localStorage.getItem(`hms_questions_hospital_${initialHid}`);
-      if (savedHosp) {
-        const parsed = JSON.parse(savedHosp);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-      const saved = localStorage.getItem('hms_saved_questions');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (initialHid) {
+        const savedHosp = localStorage.getItem(`hms_questions_hospital_${initialHid}`);
+        if (savedHosp) {
+          const parsed = JSON.parse(savedHosp);
+          if (Array.isArray(parsed)) return parsed;
+        }
       }
     } catch (e) {}
-    return (REAL_DB_QUESTIONS_BY_HOSPITAL[initialHidNum] || REAL_DB_QUESTIONS) as Question[];
+    return [];
   });
-  const [dynamicRatings, setDynamicRatings] = useState<Record<string, number>>({
-    '30': 0, '31': 0, '32': 0, '33': 0, '34': 0, '35': 0
-  });
+  const [dynamicRatings, setDynamicRatings] = useState<Record<string, number>>({});
 
   const [fetchedYesNoQuestions, setFetchedYesNoQuestions] = useState<any[]>(() => {
     try {
-      const savedHosp = localStorage.getItem(`hms_yesno_hospital_${initialHid}`);
-      if (savedHosp) {
-        const parsed = JSON.parse(savedHosp);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-      const saved = localStorage.getItem('hms_saved_yesno');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (initialHid) {
+        const savedHosp = localStorage.getItem(`hms_yesno_hospital_${initialHid}`);
+        if (savedHosp) {
+          const parsed = JSON.parse(savedHosp);
+          if (Array.isArray(parsed)) return parsed;
+        }
       }
     } catch (e) {}
-    return (REAL_DB_YESNO_BY_HOSPITAL[initialHidNum] || REAL_DB_YESNO);
+    return [];
   });
-  const [dynamicYesNo, setDynamicYesNo] = useState<Record<string, { answer: boolean | null, remarks: string }>>({
-    '40': { answer: null, remarks: '' },
-    '41': { answer: null, remarks: '' },
-    '42': { answer: null, remarks: '' }
-  });
+  const [dynamicYesNo, setDynamicYesNo] = useState<Record<string, { answer: boolean | null, remarks: string }>>({});
+  const [activeFeedbackFormId, setActiveFeedbackFormId] = useState<number | null>(null);
+  const [questionsError, setQuestionsError] = useState<string | null>(null);
 
   const [layoutMode, setLayoutMode] = useState<'2-column' | '1-column'>(() => {
     try {
-      const savedHosp = localStorage.getItem(`hms_layout_mode_hospital_${initialHid}`);
-      if (savedHosp === '1-column' || savedHosp === '2-column') return savedHosp;
-      const saved = localStorage.getItem('hms_layout_mode');
-      if (saved === '1-column' || saved === '2-column') return saved;
+      if (initialHid) {
+        const savedHosp = localStorage.getItem(`hms_layout_mode_hospital_${initialHid}`);
+        if (savedHosp === '1-column' || savedHosp === '2-column') return savedHosp;
+      }
     } catch (e) {}
     return '2-column';
   });
   const [combinePages, setCombinePages] = useState<boolean>(() => {
     try {
-      const savedHosp = localStorage.getItem(`hms_combine_pages_hospital_${initialHid}`);
-      if (savedHosp !== null) return savedHosp === 'true';
-      const saved = localStorage.getItem('hms_combine_pages');
-      if (saved !== null) return saved === 'true';
+      if (initialHid) {
+        const savedHosp = localStorage.getItem(`hms_combine_pages_hospital_${initialHid}`);
+        if (savedHosp !== null) return savedHosp === 'true';
+      }
     } catch (e) {}
     return false;
   });
@@ -560,32 +457,31 @@ export default function App() {
   const [showPageTitleLabels, setShowPageTitleLabels] = useState<boolean>(true);
   const [departments, setDepartments] = useState<string[]>(() => {
     try {
-      const savedHosp = localStorage.getItem(`hms_departments_hospital_${initialHid}`);
-      if (savedHosp) {
-        const parsed = JSON.parse(savedHosp);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-      const saved = localStorage.getItem('hms_saved_departments');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (initialHid) {
+        const savedHosp = localStorage.getItem(`hms_departments_hospital_${initialHid}`);
+        if (savedHosp) {
+          const parsed = JSON.parse(savedHosp);
+          if (Array.isArray(parsed)) return parsed;
+        }
       }
     } catch (e) {}
-    return (REAL_DB_DEPARTMENTS_BY_HOSPITAL[initialHidNum] || REAL_DB_DEPARTMENTS);
+    return [];
   });
 
-  // Keep departments in sync if changed by admin
+  // Keep departments in sync for the active hospital only (strict hospital isolation)
   useEffect(() => {
+    const activeHid = selectedHospital?.id;
+    if (!activeHid) return;
     try {
-      const saved = localStorage.getItem('hms_saved_departments');
+      const saved = localStorage.getItem(`hms_departments_hospital_${activeHid}`);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           setDepartments(parsed);
         }
       }
     } catch (e) {}
-  }, [showAdminDashboard]);
+  }, [showAdminDashboard, selectedHospital?.id]);
 
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -599,70 +495,59 @@ export default function App() {
       return;
     }
 
-    // Resolve hospital details supporting mixed alphabets and numbers
-    const resolveHospital = (raw: string) => {
-      const s = String(raw).toLowerCase().trim();
-      if (s === '1' || s === 'apl-8092' || s.includes('apollo') || s.includes('apl')) {
-        return {
-          id: 1,
-          code: 'apl-8092',
-          name: 'Apollo Healthcare Center',
-          address: 'Erode, Tamil Nadu',
-          contactNumber: '+91 44 1234 5678'
-        };
-      }
-      if (s === '2' || s === 'cmc-4719' || s.includes('city') || s.includes('cmc')) {
-        return {
-          id: 2,
-          code: 'cmc-4719',
-          name: 'City Medical Centre',
-          address: '23 Bengaluru Main Road, Bengaluru, Karnataka',
-          contactNumber: '04496001338'
-        };
-      }
-      if (s === '3' || s === 'gov-3185' || s.includes('gov') || s.includes('gh')) {
-        return {
-          id: 3,
-          code: 'gov-3185',
-          name: 'Government Hospital',
-          address: '155 Coimbatore Main Road, Coimbatore, Tamil Nadu',
-          contactNumber: '04408386379'
-        };
-      }
-      return null;
-    };
-
-    const resolved = resolveHospital(rawHospitalId);
-    if (!resolved) {
-      localStorage.removeItem('selected_hospital_id');
-      setSelectedHospital(null);
-      setIsInitializing(false);
-      return;
-    }
-
-    // SESSION PROTECTION:
-    // Verify signed JWT session on the backend to prevent URL or sessionStorage tampering
     const verifyAndInitHospital = async () => {
+      // Dynamically resolve hospital metadata from database
+      const hospResult = await fetchHospitalsList(false);
+      const hospitalsList: any[] = hospResult.hospitals || [];
+      const hospitalsFetchFailed = !hospResult.ok || hospitalsList.length === 0;
+
+      const rawLower = String(rawHospitalId).toLowerCase().trim();
+      const matchedHospital = hospitalsList.find((h) => {
+        const idStr = String(h.id ?? h.hospitalId ?? '').trim();
+        const codeStr = String(h.hospitalCode || '').toLowerCase().trim();
+        const slugStr = String(h.slug || '').toLowerCase().trim();
+        const nameStr = String(h.name || '').toLowerCase().trim();
+        return idStr === String(rawHospitalId).trim() ||
+          (codeStr && codeStr === rawLower) ||
+          (slugStr && slugStr === rawLower) ||
+          (nameStr && nameStr === rawLower);
+      });
+
+      if (!matchedHospital) {
+        localStorage.removeItem('selected_hospital_id');
+        setSelectedHospital(null);
+        setIsInitializing(false);
+        if (hospitalsFetchFailed) {
+          toast.error(language === 'en' ? 'Unable to load hospital details from server.' : 'மருத்துவமனை விவரங்களை ஏற்ற முடியவில்லை.');
+        } else {
+          toast.error(language === 'en' ? 'Selected hospital was not found.' : 'தேர்ந்தெடுக்கப்பட்ட மருத்துவமனை கிடைக்கவில்லை.');
+        }
+        return;
+      }
+
+      const resolved = {
+        id: Number(matchedHospital.id ?? matchedHospital.hospitalId),
+        code: matchedHospital.hospitalCode || matchedHospital.slug || String(matchedHospital.id),
+        slug: matchedHospital.slug || '',
+        name: matchedHospital.name || 'Healthcare Center',
+        address: matchedHospital.address || '',
+        contactNumber: matchedHospital.contactNumber || '',
+        email: matchedHospital.email || '',
+        logo: matchedHospital.logo || ''
+      };
+
+      // SESSION PROTECTION:
+      // Verify signed JWT session on the backend to prevent URL or sessionStorage tampering
       let isAuthorized = false;
       try {
-        const storedToken = sessionStorage.getItem('hms_admin_token') || sessionStorage.getItem('hms_portal_token') || '';
-        const headers: Record<string, string> = { Accept: 'application/json' };
-        if (storedToken) headers['Authorization'] = `Bearer ${storedToken}`;
-        const sessionRes = await fetch('/api/login-ajax?action=session', {
-          method: 'GET',
-          headers,
-          credentials: 'include'
-        });
-        if (sessionRes.ok) {
-          const sData = await sessionRes.json().catch(() => null);
-          if (sData && sData.success) {
-            const isSuper = String(sData.portalRole || '').toUpperCase().includes('SUPER');
-            if (sData.portalAuthenticated && (Number(sData.portalHospitalId) === resolved.id || isSuper)) {
-              isAuthorized = true;
-            }
-            if (sData.adminAuthenticated && (Number(sData.adminHospitalId) === resolved.id || String(sData.admin?.role || '').toUpperCase().includes('SUPER'))) {
-              setIsAdminLoggedIn(true);
-            }
+        const sData = await fetchSessionStatus();
+        if (sData && sData.success) {
+          const isSuper = String(sData.portalRole || '').toUpperCase().includes('SUPER');
+          if (sData.portalAuthenticated && (Number(sData.portalHospitalId) === resolved.id || isSuper)) {
+            isAuthorized = true;
+          }
+          if (sData.adminAuthenticated && (Number(sData.adminHospitalId) === resolved.id || String(sData.admin?.role || '').toUpperCase().includes('SUPER'))) {
+            setIsAdminLoggedIn(true);
           }
         }
       } catch (e) {
@@ -670,7 +555,6 @@ export default function App() {
       }
 
       if (!isAuthorized) {
-        // Access denied: do NOT show other hospital feedback form!
         localStorage.removeItem('selected_hospital_id');
         sessionStorage.removeItem('hms_auth_hospital_id');
         sessionStorage.removeItem('hms_auth_hospital_code');
@@ -693,11 +577,11 @@ export default function App() {
       sessionStorage.setItem('hms_auth_hospital_name', resolved.name);
 
       let effectiveBranding = {
-        logo: '',
+        logo: resolved.logo || '',
         hospitalName: resolved.name,
         address: resolved.address,
         contactNumber: resolved.contactNumber,
-        email: ''
+        email: resolved.email || ''
       };
       try {
         const savedBranding = localStorage.getItem(`hms_branding_hospital_${resolved.id}`);
@@ -711,94 +595,70 @@ export default function App() {
 
       setSelectedHospital({
         id: resolved.id,
+        hospitalCode: resolved.code,
+        slug: resolved.slug,
         name: effectiveBranding.hospitalName || resolved.name,
         logo: effectiveBranding.logo || null,
         address: effectiveBranding.address || resolved.address,
-        contactNumber: effectiveBranding.contactNumber || resolved.contactNumber
+        contactNumber: effectiveBranding.contactNumber || resolved.contactNumber,
+        email: effectiveBranding.email || resolved.email
       });
       setBranding(effectiveBranding);
 
-      const getApiUrl = (endpoint: string) => {
-        const p = window.location.pathname;
-        if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-        if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-        return `../api/backend/ajax/${endpoint}`;
-      };
-
       const tryFetchQuestions = async () => {
-        const endpoints = [
-          `/api/get-questions?hospital_id=${resolved.id}`,
-          getApiUrl(`get-questions.php?hospital_id=${resolved.id}`),
-          `api/get-questions.php?hospital_id=${resolved.id}`
-        ];
-        let data: any = null;
-        for (const ep of endpoints) {
-          try {
-            const res = await fetch(ep);
-            if (res.ok) {
-              const j = await res.json();
-              if (j && j.success && Array.isArray(j.data) && j.data.length > 0) {
-                data = j;
-                break;
-              }
-            }
-          } catch (e) {}
-        }
+        const { ok, data, errorMessage: lastErr } = await fetchQuestionsConfig(resolved.id);
 
-        if (data && data.success) {
-          const hasCustomConfig = localStorage.getItem(`hms_has_custom_config_hospital_${resolved.id}`) === 'true';
-          const hasCustomBranding = localStorage.getItem(`hms_has_custom_branding_hospital_${resolved.id}`) === 'true';
+        if (ok && data && data.success) {
+          setQuestionsError(null);
+          if (data.feedback_form_id) {
+            setActiveFeedbackFormId(Number(data.feedback_form_id));
+          }
 
-          // Only overwrite form configuration if server explicitly has custom questions, or user hasn't customized them locally
-          if (data.is_custom || !hasCustomConfig) {
-            if (data.data && Array.isArray(data.data) && data.data.length > 0) {
-              const mappedRatingData = data.data.map((q: any) => ({
-                ...q,
-                backgroundColor: q.backgroundColor || q.cardColor,
-                cardColor: q.cardColor || q.backgroundColor
-              }));
-              setQuestions(mappedRatingData);
-              try { localStorage.setItem(`hms_questions_hospital_${resolved.id}`, JSON.stringify(mappedRatingData)); } catch (e) {}
-              const initialRatings: Record<string, number> = {};
-              mappedRatingData.forEach((q: Question) => {
-                initialRatings[q.id] = 0;
-              });
-              setDynamicRatings(initialRatings);
+          // Authoritative database configuration always overrides stale local defaults/caches (cold-start safe)
+          const mappedRatingData = (data.data || []).map((q: any) => ({
+            ...q,
+            backgroundColor: q.backgroundColor || q.cardColor,
+            cardColor: q.cardColor || q.backgroundColor
+          }));
+          setQuestions(mappedRatingData);
+          try { localStorage.setItem(`hms_questions_hospital_${resolved.id}`, JSON.stringify(mappedRatingData)); } catch (e) {}
+          const initialRatings: Record<string, number> = {};
+          mappedRatingData.forEach((q: Question) => {
+            initialRatings[q.id] = 0;
+          });
+          setDynamicRatings(initialRatings);
+
+          const mappedYesNoData = (data.yesno_data || []).map((yq: any) => ({
+            ...yq,
+            describeIssueTrigger: (yq.describeIssueTrigger || yq.describe_issue_trigger || 'no').toLowerCase().trim()
+          }));
+          setFetchedYesNoQuestions(mappedYesNoData);
+          try { localStorage.setItem(`hms_yesno_hospital_${resolved.id}`, JSON.stringify(mappedYesNoData)); } catch (e) {}
+          const initialYesNo: Record<string, { answer: boolean | null, remarks: string }> = {};
+          mappedYesNoData.forEach((yq: any) => {
+            initialYesNo[yq.id] = { answer: null, remarks: '' };
+          });
+          setDynamicYesNo(initialYesNo);
+
+          if (data.settings) {
+            if (data.settings.layoutMode) {
+              setLayoutMode(data.settings.layoutMode);
+              try { localStorage.setItem(`hms_layout_mode_hospital_${resolved.id}`, data.settings.layoutMode); } catch (e) {}
             }
-            if (data.yesno_data && Array.isArray(data.yesno_data) && data.yesno_data.length > 0) {
-              const mappedYesNoData = data.yesno_data.map((yq: any) => ({
-                ...yq,
-                describeIssueTrigger: (yq.describeIssueTrigger || yq.describe_issue_trigger || 'no').toLowerCase().trim()
-              }));
-              setFetchedYesNoQuestions(mappedYesNoData);
-              try { localStorage.setItem(`hms_yesno_hospital_${resolved.id}`, JSON.stringify(mappedYesNoData)); } catch (e) {}
-              const initialYesNo: Record<string, { answer: boolean | null, remarks: string }> = {};
-              mappedYesNoData.forEach((yq: any) => {
-                initialYesNo[yq.id] = { answer: null, remarks: '' };
-              });
-              setDynamicYesNo(initialYesNo);
+            if (data.settings.combinePages !== undefined) {
+              setCombinePages(data.settings.combinePages);
+              try { localStorage.setItem(`hms_combine_pages_hospital_${resolved.id}`, String(data.settings.combinePages)); } catch (e) {}
             }
-            if (data.settings) {
-              if (data.settings.layoutMode) {
-                setLayoutMode(data.settings.layoutMode);
-                try { localStorage.setItem(`hms_layout_mode_hospital_${resolved.id}`, data.settings.layoutMode); } catch (e) {}
-              }
-              if (data.settings.combinePages !== undefined) {
-                setCombinePages(data.settings.combinePages);
-                try { localStorage.setItem(`hms_combine_pages_hospital_${resolved.id}`, String(data.settings.combinePages)); } catch (e) {}
-              }
-              if (data.settings.themeColor) setThemeColor(data.settings.themeColor);
-              if (data.settings.fontSize) setFontSize(data.settings.fontSize);
-              if (data.settings.showPageTitleLabels !== undefined) setShowPageTitleLabels(data.settings.showPageTitleLabels);
-              if (data.settings.departments && Array.isArray(data.settings.departments)) {
-                setDepartments(data.settings.departments);
-                try { localStorage.setItem(`hms_departments_hospital_${resolved.id}`, JSON.stringify(data.settings.departments)); } catch (e) {}
-              }
+            if (data.settings.themeColor) setThemeColor(data.settings.themeColor);
+            if (data.settings.fontSize) setFontSize(data.settings.fontSize);
+            if (data.settings.showPageTitleLabels !== undefined) setShowPageTitleLabels(data.settings.showPageTitleLabels);
+            if (Array.isArray(data.settings.departments)) {
+              setDepartments(data.settings.departments);
+              try { localStorage.setItem(`hms_departments_hospital_${resolved.id}`, JSON.stringify(data.settings.departments)); } catch (e) {}
             }
           }
 
-          // Only overwrite branding from server if server provided custom hospital data and user hasn't customized it locally
-          if ((data.is_custom || !hasCustomBranding) && data.hospital) {
+          if (data.hospital) {
             setBranding(prev => ({
               ...prev,
               logo: data.hospital.logoUrl || prev.logo,
@@ -808,6 +668,10 @@ export default function App() {
               email: data.hospital.email || prev.email
             }));
           }
+        } else {
+          const msg = lastErr || (language === 'en' ? 'Unable to load form questions. Please try again.' : 'படிவக் கேள்விகளை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.');
+          setQuestionsError(msg);
+          toast.error(msg);
         }
       };
       tryFetchQuestions().finally(() => setIsInitializing(false));
@@ -881,9 +745,13 @@ export default function App() {
       return n;
     });
 
-    // Mock send OTP
+    // Client-side UI confirmation check only (SMS OTP gateway not configured in this build)
     setPatientInfo(prev => ({ ...prev, mobileOtpSent: true, mobileOtp: '111111' }));
-    toast.success(language === 'en' ? 'OTP sent to mobile!' : 'OTP அனுப்பப்பட்டது!');
+    toast.info(
+      language === 'en'
+        ? 'Demo mobile confirmation code pre-filled (client-side check only).'
+        : 'மாதிரி உறுதிப்படுத்தல் குறியீடு நிரப்பப்பட்டது (உலாவியில் மட்டும் சரிபார்ப்பு).'
+    );
   };
 
   const handleVerifyMobile = () => {
@@ -918,9 +786,13 @@ export default function App() {
       toast.error(language === 'en' ? 'Please enter a valid email address' : 'சரியான மின்னஞ்சல் முகவரியை உள்ளிடவும்');
       return;
     }
-    // Mock send OTP
+    // Client-side UI confirmation check only (Email OTP gateway not configured in this build)
     setPatientInfo(prev => ({ ...prev, emailOtpSent: true, emailOtp: '111111' }));
-    toast.success(language === 'en' ? 'OTP sent to email!' : 'OTP அனுப்பப்பட்டது!');
+    toast.info(
+      language === 'en'
+        ? 'Demo email confirmation code pre-filled (client-side check only).'
+        : 'மாதிரி மின்னஞ்சல் உறுதிப்படுத்தல் குறியீடு நிரப்பப்பட்டது (உலாவியில் மட்டும் சரிபார்ப்பு).'
+    );
   };
 
   const handleVerifyEmail = () => {
@@ -961,36 +833,75 @@ export default function App() {
   const handleUhidBlur = async () => {
     if (!patientInfo.uhid) return;
     const urlParams = new URLSearchParams(window.location.search);
-    const hospitalId = urlParams.get('hospital_id') || '1';
-    const getApiUrl = (endpoint: string) => {
-      const p = window.location.pathname;
-      if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-      if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-      return `../api/backend/ajax/${endpoint}`;
-    };
+    const hospitalId = selectedHospital?.id || urlParams.get('hospital_id') || urlParams.get('id') || '';
+    if (!hospitalId) return;
 
     try {
-      const res = await fetch(getApiUrl(`get-patient.php?uhid=${encodeURIComponent(patientInfo.uhid)}&hospital_id=${hospitalId}`));
-      const data = await res.json();
-      if (data.success && data.data) {
+      const res = await fetchPatientLookup(patientInfo.uhid, hospitalId);
+
+      if (res.status === 401 || res.status === 403) {
+        try {
+          sessionStorage.removeItem('hms_portal_token');
+          sessionStorage.removeItem('hms_auth_hospital_id');
+          sessionStorage.removeItem('hms_auth_hospital_code');
+          sessionStorage.removeItem('hms_auth_hospital_name');
+          localStorage.removeItem('selected_hospital_id');
+          if (res.status === 401) {
+            sessionStorage.removeItem('hms_admin_token');
+            logoutAccount(false);
+          }
+        } catch (e) {}
+        setSelectedHospital(null);
+        const cleanUrl = window.location.origin + window.location.pathname;
+        window.history.replaceState({}, document.title, cleanUrl);
+        toast.error(
+          language === 'en'
+            ? (res.status === 401
+                ? 'Your portal session has expired. Please sign in again to continue.'
+                : 'Access denied for this hospital. Please sign in to the selected hospital.')
+            : (res.status === 401
+                ? 'உங்கள் அமர்வு காலாவதியானது. தொடர மீண்டும் உள்நுழையவும்.'
+                : 'இந்த மருத்துவமனைக்கான அணுகல் மறுக்கப்பட்டது. மீண்டும் உள்நுழையவும்.')
+        );
+        return;
+      }
+
+      const data = res.data;
+      if (!res.ok) {
+        toast.error(
+          data?.message ||
+            (language === 'en'
+              ? 'Unable to look up patient details. Please try again.'
+              : 'நோயாளி விவரங்களைப் பெற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.')
+        );
+        return;
+      }
+
+      if (data && data.success && data.data) {
+        const d = data.data;
         setPatientInfo(prev => ({
           ...prev,
-          firstName: data.data.firstName || prev.firstName,
-          lastName: data.data.lastName || prev.lastName,
-          age: data.data.age || prev.age,
-          gender: data.data.gender || prev.gender,
-          mobile: data.data.mobile || prev.mobile,
-          email: data.data.email || prev.email,
-          address: data.data.address || prev.address,
-          pincode: data.data.pincode || prev.pincode,
-          city: data.data.city || prev.city,
-          state: data.data.state || prev.state,
-          country: data.data.country || prev.country
+          firstName: d.firstName || d.first_name || prev.firstName,
+          lastName: d.lastName || d.last_name || prev.lastName,
+          age: (d.age !== undefined && d.age !== null && d.age !== '') ? String(d.age) : prev.age,
+          gender: d.gender || prev.gender,
+          mobile: d.mobile || d.mobile_number || prev.mobile,
+          email: d.email || prev.email,
+          address: d.address || prev.address,
+          pincode: d.pincode || d.pin_code || prev.pincode,
+          city: d.city || prev.city,
+          state: d.state || prev.state,
+          country: d.country || prev.country
         }));
         toast.success(language === 'en' ? 'Patient details auto-filled' : 'நோயாளி விவரங்கள் தானாக நிரப்பப்பட்டன');
       }
     } catch (e) {
       console.error(e);
+      toast.error(
+        language === 'en'
+          ? 'Unable to look up patient details. Please try again.'
+          : 'நோயாளி விவரங்களைப் பெற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.'
+      );
     }
   };
 
@@ -1173,133 +1084,6 @@ export default function App() {
     }
   };
 
-  const handleHospitalSelect = (hospital: any) => {
-    const hid = hospital?.id || 1;
-    let effectiveBranding = {
-      logo: hospital.logo || '',
-      hospitalName: hospital.name || 'Hospital',
-      address: hospital.address || '',
-      contactNumber: hospital.contactNumber || '',
-      email: ''
-    };
-    try {
-      const savedBranding = localStorage.getItem(`hms_branding_hospital_${hid}`);
-      if (savedBranding) {
-        const parsed = JSON.parse(savedBranding);
-        if (parsed && (parsed.hospitalName || parsed.address)) {
-          effectiveBranding = { ...effectiveBranding, ...parsed };
-        }
-      }
-    } catch (e) {}
-
-    setSelectedHospital({
-      ...hospital,
-      name: effectiveBranding.hospitalName || hospital.name,
-      address: effectiveBranding.address || hospital.address,
-      contactNumber: effectiveBranding.contactNumber || hospital.contactNumber
-    });
-    setBranding(effectiveBranding);
-
-    if (hospital?.id) {
-      localStorage.setItem('selected_hospital_id', String(hospital.id));
-    }
-
-    const hasCustomConfig = localStorage.getItem(`hms_has_custom_config_hospital_${hid}`) === 'true';
-    if (hasCustomConfig) {
-      try {
-        const savedQ = localStorage.getItem(`hms_questions_hospital_${hid}`);
-        if (savedQ) {
-          const pq = JSON.parse(savedQ);
-          if (Array.isArray(pq) && pq.length > 0) setQuestions(pq);
-        }
-        const savedY = localStorage.getItem(`hms_yesno_hospital_${hid}`);
-        if (savedY) {
-          const py = JSON.parse(savedY);
-          if (Array.isArray(py) && py.length > 0) setFetchedYesNoQuestions(py);
-        }
-        const savedCombine = localStorage.getItem(`hms_combine_pages_hospital_${hid}`);
-        if (savedCombine !== null) setCombinePages(savedCombine === 'true');
-        const savedLayout = localStorage.getItem(`hms_layout_mode_hospital_${hid}`);
-        if (savedLayout === '1-column' || savedLayout === '2-column') setLayoutMode(savedLayout);
-        const savedDepts = localStorage.getItem(`hms_departments_hospital_${hid}`);
-        if (savedDepts) {
-          const pd = JSON.parse(savedDepts);
-          if (Array.isArray(pd) && pd.length > 0) setDepartments(pd);
-        }
-      } catch (e) {}
-    }
-
-    const getApiUrl = (endpoint: string) => {
-      const p = window.location.pathname;
-      if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-      if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-      return `../api/backend/ajax/${endpoint}`;
-    };
-
-    const tryFetchHospQuestions = async () => {
-      const endpoints = [
-        `/api/get-questions?hospital_id=${hospital.id}`,
-        getApiUrl(`get-questions.php?hospital_id=${hospital.id}`),
-        `api/get-questions.php?hospital_id=${hospital.id}`
-      ];
-      let data: any = null;
-      for (const ep of endpoints) {
-        try {
-          const res = await fetch(ep);
-          if (res.ok) {
-            const j = await res.json();
-            if (j && j.success && Array.isArray(j.data) && j.data.length > 0) {
-              data = j;
-              break;
-            }
-          }
-        } catch (e) {}
-      }
-
-      if (data && data.success) {
-        if (data.is_custom || !hasCustomConfig) {
-          if (data.data && Array.isArray(data.data) && data.data.length > 0) {
-            const mappedRatingData = data.data.map((q: any) => ({
-              ...q,
-              backgroundColor: q.backgroundColor || q.cardColor,
-              cardColor: q.cardColor || q.backgroundColor
-            }));
-            setQuestions(mappedRatingData);
-            try { localStorage.setItem(`hms_questions_hospital_${hospital.id}`, JSON.stringify(mappedRatingData)); } catch (e) {}
-            const initialRatings: Record<string, number> = {};
-            mappedRatingData.forEach((q: Question) => {
-              initialRatings[q.id] = 0;
-            });
-            setDynamicRatings(initialRatings);
-          }
-          if (data.yesno_data && Array.isArray(data.yesno_data) && data.yesno_data.length > 0) {
-            const mappedYesNoData = data.yesno_data.map((yq: any) => ({
-              ...yq,
-              describeIssueTrigger: (yq.describeIssueTrigger || yq.describe_issue_trigger || 'no').toLowerCase().trim()
-            }));
-            setFetchedYesNoQuestions(mappedYesNoData);
-            try { localStorage.setItem(`hms_yesno_hospital_${hospital.id}`, JSON.stringify(mappedYesNoData)); } catch (e) {}
-            const initialYesNo: Record<string, { answer: boolean | null, remarks: string }> = {};
-            mappedYesNoData.forEach((yq: any) => {
-              initialYesNo[yq.id] = { answer: null, remarks: '' };
-            });
-            setDynamicYesNo(initialYesNo);
-          }
-          if (data.settings) {
-            if (data.settings.layoutMode) setLayoutMode(data.settings.layoutMode);
-            if (data.settings.combinePages !== undefined) setCombinePages(data.settings.combinePages);
-            if (data.settings.departments) {
-              setDepartments(data.settings.departments);
-            }
-          }
-        }
-      }
-    };
-    tryFetchHospQuestions();
-    
-    toast.success(language === 'en' ? `${hospital.name} selected` : `${hospital.name} தேர்ந்தெடுக்கப்பட்டது`);
-  };
-
   const handleSubmit = async () => {
     if (isSubmitting) return;
     const errors = validatePatientInfo(patientInfo, true);
@@ -1333,10 +1117,11 @@ export default function App() {
     try {
       const formData = new FormData();
       
-      // Get hospital_id from selected hospital or URL
-      const hospitalId = selectedHospital?.id || new URLSearchParams(window.location.search).get('hospital_id') || '1';
-      formData.append('hospital_id', hospitalId);
-      formData.append('feedback_form_id', '1');
+      const hospitalId = selectedHospital?.id || new URLSearchParams(window.location.search).get('hospital_id') || '';
+      formData.append('hospital_id', String(hospitalId));
+      if (activeFeedbackFormId) {
+        formData.append('feedback_form_id', String(activeFeedbackFormId));
+      }
       
       // Patient Info
       formData.append('uhid', patientInfo.uhid);
@@ -1355,11 +1140,38 @@ export default function App() {
       formData.append('op_id', patientInfo.opNo || '');
       formData.append('ip_id', patientInfo.ipNo || '');
       
-      if (patientInfo.admissionDate) {
-        formData.append('admission_date', patientInfo.admissionDate.toISOString().split('T')[0]);
+      const formatLocalYMD = (d: Date | null): string => {
+        if (!d || isNaN(d.getTime())) return '';
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      };
+
+      const WHY_CHOOSE_LABELS: Record<string, string> = {
+        selfDecision: 'Self Decision',
+        advertisement: 'Advertisement / News',
+        friendsRelatives: 'Friends / Relatives',
+        corporate: 'Corporate',
+        employee: 'Employee',
+        referralDoctor: 'Referral Doctor',
+        others: 'Others'
+      };
+
+      const formattedOpDate = patientInfo.visitType === 'OP' ? formatLocalYMD(patientInfo.opDate) : '';
+      const formattedAdmissionDate = formatLocalYMD(patientInfo.admissionDate);
+      const formattedDischargeDate = formatLocalYMD(patientInfo.dischargeDate);
+      const selectedWhyChooseKeys = Object.keys(whyChooseUs).filter(k => (whyChooseUs as any)[k]);
+      const selectedWhyChooseLabels = selectedWhyChooseKeys.map(k => WHY_CHOOSE_LABELS[k] || k);
+
+      if (formattedOpDate) {
+        formData.append('op_date', formattedOpDate);
       }
-      if (patientInfo.dischargeDate) {
-        formData.append('discharge_date', patientInfo.dischargeDate.toISOString().split('T')[0]);
+      if (formattedAdmissionDate) {
+        formData.append('admission_date', formattedAdmissionDate);
+      }
+      if (formattedDischargeDate) {
+        formData.append('discharge_date', formattedDischargeDate);
       }
 
       // Ratings
@@ -1394,13 +1206,6 @@ export default function App() {
       formData.append('suggestions', suggestions);
       formData.append('signature_confirmed', '1');
 
-      const getApiUrl = (endpoint: string) => {
-        const p = window.location.pathname;
-        if (p.includes('api/backend/admin')) return `../process/${endpoint}`; // relative to admin folder
-        if (p.includes('api/frontend')) return `../backend/process/${endpoint}`;
-        return `/api/backend/process/${endpoint}`;
-      };
-
       // Enrich and record new submission into local storage so Admin Dashboard shows it immediately
       const generatedRawRatings = Object.entries(dynamicRatings).map(([qId, val]) => {
         const q = questions.find(item => item.id === qId);
@@ -1426,8 +1231,8 @@ export default function App() {
 
       const newSubmissionObj = {
         id: 'sub_' + Date.now(),
-        hospital_id: selectedHospital?.id || 1,
-        hospitalId: selectedHospital?.id || 1,
+        hospital_id: selectedHospital?.id || null,
+        hospitalId: selectedHospital?.id || null,
         uhid: patientInfo.uhid || ('UHID' + Math.floor(1000 + Math.random() * 9000)),
         patientName: `${patientInfo.firstName} ${patientInfo.lastName}`.trim() || 'Patient',
         date: new Date().toLocaleDateString('en-GB'),
@@ -1442,9 +1247,10 @@ export default function App() {
         pincode: patientInfo.pincode || '',
         country: patientInfo.country || 'India',
         opNumber: patientInfo.opNo || '',
+        opDate: formattedOpDate,
         ipNumber: patientInfo.ipNo || '',
-        admissionDate: patientInfo.admissionDate ? patientInfo.admissionDate.toISOString().split('T')[0] : '',
-        dischargeDate: patientInfo.dischargeDate ? patientInfo.dischargeDate.toISOString().split('T')[0] : '',
+        admissionDate: formattedAdmissionDate,
+        dischargeDate: formattedDischargeDate,
         overallRating: (ratings.overall || 5),
         wouldRecommend: (() => {
           const recEntry = Object.entries(dynamicYesNo).find(([id, val]) => {
@@ -1464,8 +1270,67 @@ export default function App() {
         rawYesNo: generatedRawYesNo,
         suggestions: suggestions || '',
         appreciations: appreciations.filter(a => a.name || a.department || a.note),
-        whyChooseUs: Object.keys(whyChooseUs).filter(k => (whyChooseUs as any)[k])
+        whyChooseUs: selectedWhyChooseLabels
       };
+
+      // Send JSON payload with all questions, ratings, and patient details
+      const postPayload: Record<string, any> = {
+        hospital_id: selectedHospital?.id || new URLSearchParams(window.location.search).get('hospital_id') || '',
+        feedback_form_id: activeFeedbackFormId || undefined,
+        department_name: effectiveDeptName,
+        uhid: newSubmissionObj.uhid,
+        ratings_meta: questions.map(q => ({ id: q.id, label: q.label, tamilLabel: q.tamilLabel })),
+        yesno_meta: fetchedYesNoQuestions.map(y => ({ id: y.id, label: y.label, tamilLabel: y.tamilLabel })),
+        first_name: patientInfo.firstName || '',
+        last_name: patientInfo.lastName || '',
+        full_name: newSubmissionObj.patientName,
+        age: patientInfo.age || 30,
+        gender: patientInfo.gender || 'Male',
+        mobile_number: patientInfo.mobile || '',
+        email: patientInfo.email || '',
+        address: patientInfo.address || '',
+        pincode: patientInfo.pincode || '',
+        city: patientInfo.city || '',
+        state: patientInfo.state || 'Tamil Nadu',
+        country: patientInfo.country || 'India',
+        visit_type: patientInfo.visitType || 'OP',
+        op_id: patientInfo.opNo || '',
+        op_date: formattedOpDate,
+        ip_id: patientInfo.ipNo || '',
+        admission_date: formattedAdmissionDate,
+        discharge_date: formattedDischargeDate,
+        suggestions: suggestions || '',
+        rating_overall: (ratings.overall || 5),
+        signature_confirmed: '1',
+        appreciations: appreciations.filter(a => (a.name && a.name.trim()) || (a.note && a.note.trim())),
+        why_choose_us: selectedWhyChooseKeys
+      };
+
+      Object.entries(dynamicRatings).forEach(([qId, val]) => {
+        postPayload[`rating_q_${qId}`] = val;
+      });
+
+      Object.entries(dynamicYesNo).forEach(([yqId, val]) => {
+        if (val.answer !== null) {
+          postPayload[`yesno_q_${yqId}`] = val.answer ? 'Yes' : 'No';
+          postPayload[`yesno_q_${yqId}_text`] = val.remarks || '';
+        }
+      });
+
+      const { ok: submittedOk, data: resData, errorMessage: submitErr } = await submitFeedbackForm(postPayload);
+
+      if (!submittedOk || !resData?.success) {
+        const errMessage = submitErr || resData?.message || resData?.error || (
+          language === 'en'
+            ? 'Failed to save your feedback to the server. Please try again.'
+            : 'உங்கள் கருத்தை சேமிப்பதில் பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்.'
+        );
+        throw new Error(errMessage);
+      }
+
+      if (resData.submission_id) {
+        newSubmissionObj.id = resData.submission_id;
+      }
 
       try {
         const existingSubmissions = JSON.parse(localStorage.getItem('hms_new_submissions') || '[]');
@@ -1473,66 +1338,16 @@ export default function App() {
         localStorage.setItem('hms_new_submissions', JSON.stringify(existingSubmissions));
       } catch (e) {}
 
-      try {
-        // Send JSON payload with all questions, ratings, and patient details
-        const postPayload: Record<string, any> = {
-          hospital_id: selectedHospital?.id || 1,
-          feedback_form_id: 1,
-          department_name: effectiveDeptName,
-          uhid: newSubmissionObj.uhid,
-          ratings_meta: questions.map(q => ({ id: q.id, label: q.label, tamilLabel: q.tamilLabel })),
-          yesno_meta: fetchedYesNoQuestions.map(y => ({ id: y.id, label: y.label, tamilLabel: y.tamilLabel })),
-          first_name: patientInfo.firstName || '',
-          last_name: patientInfo.lastName || '',
-          full_name: newSubmissionObj.patientName,
-          age: patientInfo.age || 30,
-          gender: patientInfo.gender || 'Male',
-          mobile_number: patientInfo.mobile || '',
-          email: patientInfo.email || '',
-          address: patientInfo.address || '',
-          pincode: patientInfo.pincode || '',
-          city: patientInfo.city || '',
-          state: patientInfo.state || 'Tamil Nadu',
-          country: patientInfo.country || 'India',
-          visit_type: patientInfo.visitType || 'OP',
-          op_id: patientInfo.opNo || '',
-          ip_id: patientInfo.ipNo || '',
-          admission_date: newSubmissionObj.admissionDate || '',
-          discharge_date: newSubmissionObj.dischargeDate || '',
-          suggestions: suggestions || '',
-          rating_overall: (ratings.overall || 5),
-          signature_confirmed: '1',
-          appreciations: appreciations.filter(a => (a.name && a.name.trim()) || (a.note && a.note.trim())),
-          why_choose_us: Object.keys(whyChooseUs).filter(k => (whyChooseUs as any)[k])
-        };
-
-        Object.entries(dynamicRatings).forEach(([qId, val]) => {
-          postPayload[`rating_q_${qId}`] = val;
-        });
-
-        Object.entries(dynamicYesNo).forEach(([yqId, val]) => {
-          if (val.answer !== null) {
-            postPayload[`yesno_q_${yqId}`] = val.answer ? 'Yes' : 'No';
-            postPayload[`yesno_q_${yqId}_text`] = val.remarks || '';
-          }
-        });
-
-        await fetch(getApiUrl('submit-feedback.php'), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(postPayload)
-        });
-      } catch (err) {
-        console.warn('Network sync logged locally:', err);
-      }
-
       setShowSuccess(true);
       toast.success(language === 'en' ? 'Feedback submitted successfully!' : 'கருத்து வெற்றிகரமாக சமர்ப்பிக்கப்பட்டது!');
-    } catch (error) {
-      setShowSuccess(true);
-      toast.success(language === 'en' ? 'Feedback submitted successfully!' : 'கருத்து வெற்றிகரமாக சமர்ப்பிக்கப்பட்டது!');
+    } catch (error: any) {
+      console.error('Feedback submission failed:', error);
+      toast.error(
+        error?.message ||
+          (language === 'en'
+            ? 'Failed to submit feedback. Please check your connection and try again.'
+            : 'கருத்தை சமர்ப்பிக்க முடியவில்லை. மீண்டும் முயற்சிக்கவும்.')
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -1689,13 +1504,6 @@ export default function App() {
 
     try {
       setIsAdminLoggingIn(true);
-      const getApiUrl = (endpoint: string) => {
-        const p = window.location.pathname;
-        if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-        if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-        return `../api/backend/ajax/${endpoint}`;
-      };
-
       const payload = {
         email: adminUsername.trim(),
         userid: adminUsername.trim(),
@@ -1705,40 +1513,16 @@ export default function App() {
         login_type: 'admin'
       };
 
-      const endpoints = [
-        '/api/login-ajax',
-        getApiUrl('login-ajax.php')
-      ];
-
-      let response: Response | null = null;
-      let data: any = null;
-
-      for (const ep of endpoints) {
-        try {
-          const res = await fetch(ep, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-            credentials: 'include',
-            body: JSON.stringify(payload),
-          });
-          if (res.ok || res.status === 401 || res.status === 400) {
-            response = res;
-            data = await res.json().catch(() => null);
-            break;
-          }
-        } catch (e) {}
-      }
+      const { response, data } = await loginAccount(payload);
 
       if (response && response.ok && data && data.success) {
         const adminInfo = data.admin || data.user || {};
         const userHid = (adminInfo.hospital_id && Number(adminInfo.hospital_id) > 0)
           ? Number(adminInfo.hospital_id)
-          : (selectedHospital?.id || 1);
-        const userCode = userHid === 1 ? 'apl-8092' : userHid === 2 ? 'cmc-4719' : 'gov-3185';
-        const userName = userHid === 1 ? 'Apollo Healthcare Center' : userHid === 2 ? 'City Medical Centre' : 'Government Hospital';
+          : (selectedHospital?.id || 0);
+        const existingCode = sessionStorage.getItem('hms_auth_hospital_code') || '';
+        const userCode = selectedHospital?.hospitalCode || selectedHospital?.slug || existingCode || (userHid > 0 ? String(userHid) : '');
+        const userName = selectedHospital?.name || branding.hospitalName || adminInfo.hospital_name || '';
 
         setIsAdminLoggedIn(true);
         setShowAdminDashboard(true);
@@ -1796,7 +1580,7 @@ export default function App() {
       localStorage.removeItem('is_admin_logged_in');
       localStorage.removeItem('admin_user');
       localStorage.removeItem('selected_hospital_id');
-      fetch('/api/login-ajax?action=logout', { method: 'POST', credentials: 'include' }).catch(() => {});
+      logoutAccount(false);
     } catch (e) {}
     setSelectedHospital(null);
     const p = window.location.pathname;
@@ -1986,13 +1770,15 @@ export default function App() {
             sessionStorage.removeItem('hms_admin_token');
             sessionStorage.removeItem('hms_is_admin');
             localStorage.removeItem('is_admin_logged_in');
-            fetch('/api/login-ajax?action=logout-admin', { method: 'POST', credentials: 'include' }).catch(() => {});
+            logoutAccount(true);
           } catch (e) {}
-          const hid = selectedHospital?.id || parseInt(sessionStorage.getItem('hms_auth_hospital_id') || '1', 10);
-          const hCode = hid === 1 ? 'apl-8092' : hid === 2 ? 'cmc-4719' : 'gov-3185';
-          sessionStorage.setItem('hms_auth_hospital_id', String(hid));
-          sessionStorage.setItem('hms_auth_hospital_code', hCode);
-          localStorage.setItem('selected_hospital_id', String(hid));
+          const hid = selectedHospital?.id || parseInt(sessionStorage.getItem('hms_auth_hospital_id') || localStorage.getItem('selected_hospital_id') || '0', 10);
+          const hCode = selectedHospital?.hospitalCode || selectedHospital?.slug || sessionStorage.getItem('hms_auth_hospital_code') || (hid > 0 ? String(hid) : '');
+          if (hid > 0) {
+            sessionStorage.setItem('hms_auth_hospital_id', String(hid));
+            if (hCode) sessionStorage.setItem('hms_auth_hospital_code', hCode);
+            localStorage.setItem('selected_hospital_id', String(hid));
+          }
 
           const p = window.location.pathname;
           if (p.includes('dashboard.php') || p.includes('admin/dashboard.php')) {
@@ -2002,17 +1788,17 @@ export default function App() {
             const url = new URL(window.location.href);
             url.searchParams.delete('view');
             url.searchParams.delete('admin');
-            url.searchParams.set('hospital_id', hCode);
+            if (hCode) url.searchParams.set('hospital_id', hCode);
             window.history.pushState({}, '', url.toString());
 
-            const hName = hid === 1 ? 'Apollo Healthcare Center' : hid === 2 ? 'City Medical Centre' : 'Government Hospital';
-            const hAddr = hid === 1 ? '123 Health Street, Chennai - 600001' : hid === 2 ? '23 Bengaluru Main Road, Bengaluru, Karnataka' : '155 Coimbatore Main Road, Coimbatore, Tamil Nadu';
-            const hPhone = hid === 1 ? '+91 44 1234 5678' : hid === 2 ? '04496001338' : '04408386379';
+            const hName = selectedHospital?.name || branding.hospitalName || sessionStorage.getItem('hms_auth_hospital_name') || 'Healthcare Center';
+            const hAddr = selectedHospital?.address || branding.address || '';
+            const hPhone = selectedHospital?.contactNumber || branding.contactNumber || '';
             
             let customAddr = hAddr;
             let customName = hName;
             try {
-              const sb = localStorage.getItem(`hms_branding_hospital_${hid}`);
+              const sb = hid > 0 ? localStorage.getItem(`hms_branding_hospital_${hid}`) : null;
               if (sb) {
                 const pb = JSON.parse(sb);
                 if (pb.address) customAddr = pb.address;
@@ -2020,13 +1806,18 @@ export default function App() {
               }
             } catch (e) {}
 
-            setSelectedHospital({
-              id: hid,
-              name: customName,
-              logo: null,
-              address: customAddr,
-              contactNumber: hPhone
-            });
+            if (hid > 0) {
+              setSelectedHospital({
+                id: hid,
+                hospitalCode: hCode,
+                slug: selectedHospital?.slug || '',
+                name: customName,
+                logo: branding.logo || selectedHospital?.logo || null,
+                address: customAddr,
+                contactNumber: hPhone,
+                email: branding.email || selectedHospital?.email || ''
+              });
+            }
             setBranding(prev => ({
               ...prev,
               hospitalName: customName,
@@ -2053,7 +1844,7 @@ export default function App() {
             localStorage.removeItem('is_admin_logged_in');
             localStorage.removeItem('admin_user');
             localStorage.removeItem('selected_hospital_id');
-            fetch('/api/login-ajax?action=logout', { method: 'POST', credentials: 'include' }).catch(() => {});
+            logoutAccount(false);
           } catch (e) {}
           setSelectedHospital(null);
 
@@ -2216,13 +2007,25 @@ export default function App() {
         <HospitalSelection 
           selectedHospitalId={null}
           onHospitalSelect={(hospital) => {
-            const code = hospital.id === 1 ? 'apl-8092' : (hospital.id === 2 ? 'cmc-4719' : 'gov-3185');
-            window.location.href = `?hospital_id=${code}`;
+            const code = (hospital.hospitalCode && hospital.hospitalCode.trim()) || (hospital.slug && hospital.slug.trim()) || String(hospital.id);
+            window.location.href = `?hospital_id=${encodeURIComponent(code)}`;
           }}
           language={language}
         />
       ) : (
         <div className="max-w-6xl mx-auto px-4 py-8">
+          {questionsError && (
+            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium flex items-center justify-between gap-4">
+              <span>{questionsError}</span>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                {language === 'en' ? 'Retry' : 'மீண்டும் முயற்சி'}
+              </button>
+            </div>
+          )}
           {/* Title */}
           <div className="text-center mb-8">
             <h2 className="text-3xl font-bold text-gray-900 mb-2">
@@ -2667,7 +2470,7 @@ export default function App() {
                           <div className="flex flex-col md:flex-row md:items-end gap-4">
                             <div className="flex-1">
                               <label className="block text-sm font-medium text-teal-800 mb-2">
-                                {language === 'en' ? 'Enter 6-digit OTP' : '6 இலக்க OTP உள்ளிடவும்'}
+                                {language === 'en' ? 'Enter 6-digit Confirmation Code (Client Demo Check)' : '6 இலக்க உறுதிப்படுத்தல் குறியீட்டை உள்ளிடவும்'}
                               </label>
                               <input
                                 type="text"
@@ -2779,7 +2582,7 @@ export default function App() {
                           <div className="flex flex-col md:flex-row md:items-end gap-4">
                             <div className="flex-1">
                               <label className="block text-sm font-medium text-teal-800 mb-2">
-                                {language === 'en' ? 'Enter 6-digit OTP' : '6 இலக்க OTP உள்ளிடவும்'}
+                                {language === 'en' ? 'Enter 6-digit Confirmation Code (Client Demo Check)' : '6 இலக்க உறுதிப்படுத்தல் குறியீட்டை உள்ளிடவும்'}
                               </label>
                               <input
                                 type="text"
@@ -2905,7 +2708,7 @@ export default function App() {
                       </label>
                       <DatePicker
                         selected={patientInfo.opDate}
-                        onChange={(date) => {
+                        onChange={(date: Date | null) => {
                           setPatientInfo(prev => ({ ...prev, opDate: date }));
                           if (date) {
                             setFormErrors(prev => {
@@ -2949,7 +2752,7 @@ export default function App() {
                         </label>
                         <DatePicker
                           selected={patientInfo.ipDate}
-                          onChange={(date) => {
+                          onChange={(date: Date | null) => {
                             setPatientInfo(prev => ({ ...prev, ipDate: date }));
                             if (date) {
                               setFormErrors(prev => {
@@ -2976,7 +2779,7 @@ export default function App() {
                         </label>
                         <DatePicker
                           selected={patientInfo.admissionDate}
-                          onChange={(date) => {
+                          onChange={(date: Date | null) => {
                             setPatientInfo(prev => ({ ...prev, admissionDate: date }));
                             if (date) {
                               setFormErrors(prev => {
@@ -3001,7 +2804,7 @@ export default function App() {
                         </label>
                         <DatePicker
                           selected={patientInfo.dischargeDate}
-                          onChange={(date) => {
+                          onChange={(date: Date | null) => {
                             setPatientInfo(prev => ({ ...prev, dischargeDate: date }));
                             if (date) {
                               setFormErrors(prev => {
@@ -3104,7 +2907,9 @@ export default function App() {
                 <div className="bg-white rounded-xl shadow-lg p-6 md:p-8">
                   <div className="text-center mb-8">
                     <h3 className="text-2xl font-bold text-gray-900 mb-2">
-                      {language === 'en' ? 'What Made You to Choose Apollo Healthcare Center ?' : 'அப்பல்லோ சுகாதார மையத்தை தேர்வு செய்ய உங்களைத் தூண்டியது எது?'}
+                      {language === 'en'
+                        ? `What Made You to Choose ${branding.hospitalName || 'This Hospital'} ?`
+                        : `${branding.hospitalName ? `${branding.hospitalName}-ஐ` : 'இம்மருத்துவமனையை'} தேர்வு செய்ய உங்களைத் தூண்டியது எது?`}
                     </h3>
                     <p className="text-gray-600">
                       {language === 'en' ? 'Select ALL that apply' : 'பொருந்தும் அனைத்தையும் தேர்ந்தெடுக்கவும்'}

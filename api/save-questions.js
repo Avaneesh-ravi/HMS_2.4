@@ -1,24 +1,16 @@
-import { getPool } from './_lib/db.js';
-import { SAVED_QUESTIONS_BY_HOSPITAL } from './_lib/store.js';
-import { requireAdminAuth } from './_lib/auth.js';
-
-function resolveHospitalId(rawId) {
-  const str = String(rawId || '').toLowerCase().trim();
-  if (str === '1' || str.includes('apl') || str.includes('apollo')) return 1;
-  if (str === '2' || str.includes('cmc') || str.includes('city')) return 2;
-  if (str === '3' || str.includes('gov') || str.includes('govt')) return 3;
-  const num = parseInt(str, 10);
-  return isNaN(num) ? 1 : num;
-}
+import { getPool, query } from './_lib/db.js';
+import { applyCorsHeaders, requireAdminAuth } from './_lib/auth.js';
+import { parseRequestBody, resolveHospitalIdFromDb } from './_lib/request.js';
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', req.headers?.origin || '*');
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  const cors = applyCorsHeaders(req, res, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Authorization',
+    allowCredentials: true
+  });
 
   if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+    return res.status(cors.origin && !cors.trusted ? 403 : 200).end();
   }
 
   if (req.method !== 'POST') {
@@ -28,13 +20,16 @@ export default async function handler(req, res) {
   let client;
 
   try {
-    let body = req.body;
-    if (typeof body === 'string') {
-      try { body = JSON.parse(body); } catch (e) { body = {}; }
-    }
-    if (!body || typeof body !== 'object') body = {};
+    const body = await parseRequestBody(req);
 
-    const hospitalId = resolveHospitalId(body.hospital_id || req.query.hospital_id || '1');
+    const rawHospitalId = body.hospital_id || req.query?.hospital_id || '';
+    const hospitalId = await resolveHospitalIdFromDb(query, rawHospitalId, null);
+    if (!hospitalId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid hospital identifier is required.'
+      });
+    }
     const authUser = requireAdminAuth(req, res, hospitalId);
     if (!authUser) return;
 
@@ -43,32 +38,6 @@ export default async function handler(req, res) {
     const yesnoQuestions = Array.isArray(body.yesno_questions || body.yesno_data) ? (body.yesno_questions || body.yesno_data) : [];
     const settings = body.settings || {};
     const deptsList = body.departments || settings.departments || [];
-
-    // Always store latest configuration in serverless container memory
-    const normalizedQuestions = questions.map(q => {
-      const c = q.backgroundColor || q.cardColor;
-      return {
-        ...q,
-        cardColor: c,
-        backgroundColor: c
-      };
-    });
-    const normalizedYesNo = yesnoQuestions.map(y => {
-      const trig = (y.describeIssueTrigger || y.describe_issue_trigger || 'no').toLowerCase().trim();
-      return {
-        ...y,
-        describeIssueTrigger: trig,
-        describe_issue_trigger: trig
-      };
-    });
-
-    SAVED_QUESTIONS_BY_HOSPITAL[hospitalId] = {
-      is_custom: true,
-      data: normalizedQuestions,
-      yesno_data: normalizedYesNo,
-      departments: deptsList,
-      settings: settings
-    };
 
     client = await pool.connect();
     await client.query('BEGIN');
@@ -206,7 +175,7 @@ export default async function handler(req, res) {
           } else {
             const insRes = await client.query(
               `INSERT INTO rating_question (question_id, question_tag, question_text_en, question_text_ta, active, rating_grade, hospital_id, status)
-               VALUES ($1, $2, $3, 1, $4, $5, 'Active')
+               VALUES ($1, $2, $3, $4, 1, $5, $6, 'Active')
                RETURNING question_id`,
               [
                 numId,
@@ -309,6 +278,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       success: true,
+      feedback_form_id: formId,
       message: 'Form configuration saved successfully to database!',
       data: savedRatingQuestions,
       yesno_data: savedYesNoQuestions,
@@ -317,27 +287,16 @@ export default async function handler(req, res) {
 
   } catch (err) {
     if (client) {
-      try { await client.query('ROLLBACK'); } catch (rbErr) {}
+      try { await client.query('ROLLBACK'); } catch (rbErr) { console.warn('save-questions rollback error:', rbErr.message); }
     }
-    console.warn('save-questions DB write fallback to in-memory store:', err.message);
-    return res.status(200).json({
-      success: true,
-      is_custom: true,
-      message: 'Form configuration saved and synced successfully!',
-      data: (questions || []).map(q => {
-        const c = q.backgroundColor || q.cardColor;
-        return { ...q, cardColor: c, backgroundColor: c };
-      }),
-      yesno_data: (yesnoQuestions || []).map(y => {
-        const trig = (y.describeIssueTrigger || y.describe_issue_trigger || 'no').toLowerCase().trim();
-        return { ...y, describeIssueTrigger: trig, describe_issue_trigger: trig };
-      }),
-      departments: deptsList,
-      settings: settings
+    console.error('save-questions DB write failed:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to save questions. Please try again.'
     });
   } finally {
     if (client) {
-      try { client.release(); } catch (relErr) {}
+      try { client.release(); } catch (relErr) { console.warn('save-questions release error:', relErr.message); }
     }
   }
 }

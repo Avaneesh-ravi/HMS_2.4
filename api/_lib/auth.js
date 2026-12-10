@@ -4,6 +4,82 @@ import jwt from 'jsonwebtoken';
 export const PORTAL_COOKIE_NAME = 'hms_portal_token';
 export const ADMIN_COOKIE_NAME = 'hms_admin_token';
 
+const DEFAULT_TRUSTED_ORIGINS = [
+  'https://hms-2-4.vercel.app'
+];
+
+function normalizeOrigin(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    return `${u.protocol}//${u.host}`.toLowerCase();
+  } catch (e) {
+    return '';
+  }
+}
+
+export function isTrustedCorsOrigin(origin, req) {
+  const normalized = normalizeOrigin(origin);
+  if (!normalized) return false;
+
+  if (DEFAULT_TRUSTED_ORIGINS.includes(normalized)) {
+    return true;
+  }
+
+  if (process.env.VERCEL_URL && normalized === normalizeOrigin(`https://${process.env.VERCEL_URL}`)) {
+    return true;
+  }
+
+  const configured = String(process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => normalizeOrigin(s))
+    .filter(Boolean);
+  if (configured.includes(normalized)) {
+    return true;
+  }
+
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)) {
+    return true;
+  }
+
+  const reqHost = String(req?.headers?.host || '').trim().toLowerCase();
+  if (reqHost) {
+    try {
+      const originHost = new URL(normalized).host.toLowerCase();
+      if (originHost === reqHost) return true;
+    } catch (e) {}
+  }
+
+  return false;
+}
+
+export function applyCorsHeaders(req, res, options = {}) {
+  const {
+    methods = 'GET, POST, OPTIONS',
+    headers = 'Content-Type, Authorization',
+    allowCredentials = false,
+    noStore = false
+  } = options;
+
+  const origin = String(req?.headers?.origin || '').trim();
+  const trusted = origin ? isTrustedCorsOrigin(origin, req) : false;
+
+  res.setHeader('Vary', 'Origin');
+  if (origin && trusted) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    if (allowCredentials) {
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    }
+  }
+
+  res.setHeader('Access-Control-Allow-Methods', methods);
+  res.setHeader('Access-Control-Allow-Headers', headers);
+  if (noStore) {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  }
+
+  return { origin, trusted };
+}
+
 function getJwtSecret() {
   if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16) {
     return process.env.JWT_SECRET.trim();

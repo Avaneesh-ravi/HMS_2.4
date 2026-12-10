@@ -1,17 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Hospital, Search, Shield, ArrowLeft, X, Lock } from 'lucide-react';
-
-interface Hospital {
-  id: number;
-  name: string;
-  logo: string | null;
-  address: string | null;
-  contactNumber: string | null;
-}
+import { HospitalOption } from '../../types';
+import { fetchHospitalsList, loginAccount } from '../../services';
 
 interface HospitalSelectionProps {
   selectedHospitalId: number | null;
-  onHospitalSelect: (hospital: Hospital) => void;
+  onHospitalSelect: (hospital: HospitalOption) => void;
   language: 'en' | 'ta';
   loading?: boolean;
 }
@@ -22,13 +16,13 @@ export function HospitalSelection({
   language = 'en', 
   loading = false 
 }: HospitalSelectionProps) {
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const [hospitals, setHospitals] = useState<HospitalOption[]>([]);
   const [loadingHospitals, setLoadingHospitals] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   
   // Login State
-  const [selectedHospitalForLogin, setSelectedHospitalForLogin] = useState<Hospital | null>(null);
+  const [selectedHospitalForLogin, setSelectedHospitalForLogin] = useState<HospitalOption | null>(null);
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
@@ -42,69 +36,28 @@ export function HospitalSelection({
     try {
       setLoadingHospitals(true);
       setError(null);
-      
-      const getApiUrl = (endpoint: string) => {
-        const p = window.location.pathname;
-        if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-        if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-        if (p.endsWith('/') || p === '') return `api/backend/ajax/${endpoint}`;
-        return `../api/backend/ajax/${endpoint}`;
-      };
 
-      let res = await fetch(getApiUrl('get-hospitals.php'), {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' }
-      }).catch(() => null);
-
-      if (!res || !res.ok) {
-        res = await fetch('/api/get-hospitals', {
-          method: 'GET',
-          headers: { 'Accept': 'application/json' }
-        }).catch(() => null);
+      const result = await fetchHospitalsList(true);
+      if (result.ok) {
+        setHospitals(result.hospitals);
+        setError(null);
+        return;
       }
 
-      if (!res || !res.ok) {
-        res = await fetch('/api/backend/ajax/get-hospitals.php', {
-          method: 'GET',
-          headers: { 'Accept': 'application/json' }
-        }).catch(() => null);
-      }
-
-      if (res && res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.hospitals) && data.hospitals.length > 0) {
-          setHospitals(data.hospitals);
-          return;
-        }
-      }
-      
-      throw new Error('Using complete fallback');
+      setHospitals([]);
+      setError(
+        language === 'en'
+          ? 'Unable to load healthcare centers. Please try again.'
+          : 'மருத்துவமனைகளின் பட்டியலை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.'
+      );
     } catch (err) {
       console.error('Error fetching hospitals:', err);
-      // Comprehensive fallback with all 3 active hospitals from DB
-      setHospitals([
-        {
-          id: 1,
-          name: 'Apollo Healthcare Center',
-          logo: null,
-          address: 'Erode, Tamil Nadu',
-          contactNumber: '+91 44 1234 5678'
-        },
-        {
-          id: 2,
-          name: 'City Medical Centre',
-          logo: null,
-          address: '23 Bengaluru Main Road, Bengaluru, Karnataka',
-          contactNumber: '04496001338'
-        },
-        {
-          id: 3,
-          name: 'Government Hospital',
-          logo: null,
-          address: '155 Coimbatore Main Road, Coimbatore, Tamil Nadu',
-          contactNumber: '04408386379'
-        }
-      ]);
+      setHospitals([]);
+      setError(
+        language === 'en'
+          ? 'Unable to load healthcare centers. Please try again.'
+          : 'மருத்துவமனைகளின் பட்டியலை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.'
+      );
     } finally {
       setLoadingHospitals(false);
     }
@@ -134,13 +87,6 @@ export function HospitalSelection({
       setIsLoggingIn(true);
       setLoginError('');
 
-      const getApiUrl = (endpoint: string) => {
-        const p = window.location.pathname;
-        if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-        if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-        return `../api/backend/ajax/${endpoint}`;
-      };
-
       const payload = {
         hospital_id: selectedHospitalForLogin.id,
         email: loginUsername.trim(),
@@ -150,40 +96,10 @@ export function HospitalSelection({
         login_type: 'portal'
       };
 
-      const endpoints = [
-        '/api/login-ajax',
-        getApiUrl('login-ajax.php')
-      ];
+      const { response, data } = await loginAccount(payload);
 
-      let response: Response | null = null;
-      let data: any = null;
-
-      for (const ep of endpoints) {
-        try {
-          const res = await fetch(ep, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-            credentials: 'include',
-            body: JSON.stringify(payload)
-          });
-          if (res.ok || res.status === 401 || res.status === 400) {
-            response = res;
-            data = await res.json().catch(() => null);
-            break;
-          }
-        } catch (e) {
-          // Fall through to next endpoint
-        }
-      }
-
-      const getHospitalCode = (id: number): string => {
-        if (id === 1) return 'apl-8092';
-        if (id === 2) return 'cmc-4719';
-        if (id === 3) return 'gov-3185';
-        return `hosp-${id}`;
+      const getHospitalCode = (h: HospitalOption): string => {
+        return (h.hospitalCode && h.hospitalCode.trim()) || (h.slug && h.slug.trim()) || String(h.id);
       };
 
       if (response && response.ok && data && data.success) {
@@ -192,7 +108,7 @@ export function HospitalSelection({
           sessionStorage.setItem('hms_portal_token', portalToken);
         }
         sessionStorage.setItem('hms_auth_hospital_id', String(selectedHospitalForLogin.id));
-        sessionStorage.setItem('hms_auth_hospital_code', getHospitalCode(selectedHospitalForLogin.id));
+        sessionStorage.setItem('hms_auth_hospital_code', getHospitalCode(selectedHospitalForLogin));
         sessionStorage.setItem('hms_auth_hospital_name', selectedHospitalForLogin.name);
         localStorage.setItem('selected_hospital_id', String(selectedHospitalForLogin.id));
         onHospitalSelect(selectedHospitalForLogin);
@@ -218,7 +134,9 @@ export function HospitalSelection({
     if (!q) return false;
     const nameStr = (hospital.name || '').toLowerCase();
     const addrStr = (hospital.address || '').toLowerCase();
-    return nameStr.includes(q) || addrStr.includes(q);
+    const codeStr = (hospital.hospitalCode || '').toLowerCase();
+    const slugStr = (hospital.slug || '').toLowerCase();
+    return nameStr.includes(q) || addrStr.includes(q) || codeStr.includes(q) || slugStr.includes(q);
   });
 
   // If a hospital is selected for login, show the clean Patient Login page (matching Image 2)
@@ -365,10 +283,27 @@ export function HospitalSelection({
         </div>
 
         {/* Results */}
-        <div className={`px-2 pb-2 ${searchQuery.trim().length > 0 ? 'block' : 'hidden'}`}>
+        <div className={`px-2 pb-2 ${error || searchQuery.trim().length > 0 ? 'block' : 'hidden'}`}>
           {loadingHospitals || loading ? (
             <div className="flex items-center justify-center py-8">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-600"></div>
+            </div>
+          ) : error ? (
+            <div className="text-center py-6 px-4">
+              <p className="text-red-600 text-sm font-medium mb-3">{error}</p>
+              <button
+                type="button"
+                onClick={fetchHospitals}
+                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                {language === 'en' ? 'Retry' : 'மீண்டும் முயற்சி'}
+              </button>
+            </div>
+          ) : hospitals.length === 0 ? (
+            <div className="text-center py-8 text-gray-500 text-sm">
+              {language === 'en'
+                ? 'No active healthcare centers are available right now.'
+                : 'தற்போது செயலில் உள்ள மருத்துவமனைகள் இல்லை.'}
             </div>
           ) : filteredHospitals.length === 0 ? (
             <div className="text-center py-8 text-gray-500 text-sm">

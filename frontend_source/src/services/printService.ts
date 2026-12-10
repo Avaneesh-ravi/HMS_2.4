@@ -3,7 +3,7 @@ import { FeedbackResponse, OfficeUse } from '../types';
 export function printFeedbackDetail(
   response: FeedbackResponse,
   officeUse: Partial<OfficeUse> = {},
-  hospitalName: string = 'Apollo Healthcare Center'
+  hospitalName: string = 'Healthcare Center'
 ) {
   const uhid = response.uhid || 'NO_UHID';
   const visitType = (response.visitType === 'IP' || response.ipNumber) ? 'IP' : 'OP';
@@ -334,7 +334,7 @@ export function printFeedbackDetail(
           </div>
           <div class="ou-field">
             <div class="f-label">Investigating Officer / Incharge Name & Date</div>
-            <div class="f-box">${officeUse.inchargeName || 'Dr. Ramesh Kumar / Quality Manager'} (${officeUse.dateOfReview || formattedDate})</div>
+            <div class="f-box">${officeUse.inchargeName || '—'} (${officeUse.dateOfReview || formattedDate})</div>
           </div>
         </div>
       </div>
@@ -358,7 +358,10 @@ export function printFeedbackReport(params: PrintFeedbackReportParams) {
   const { hospitalName, responses, officeUseByResponse, departmentReportData = [], fromDate, toDate } = params;
   
   const totalCount = responses.length;
-  const resolvedCount = responses.filter(r => !!(officeUseByResponse[r.uhid]?.reviewOfComplaint || officeUseByResponse[r.uhid]?.inchargeName)).length;
+  const resolvedCount = responses.filter(r => {
+    const ou = (r.id ? officeUseByResponse[String(r.id)] : undefined) || r.officeUse || (!r.id && r.uhid ? officeUseByResponse[r.uhid] : undefined);
+    return !!(ou?.reviewOfComplaint || ou?.inchargeName || ou?.correctiveAction || ou?.status === 'Reviewed');
+  }).length;
   const unresolvedCount = totalCount - resolvedCount;
   const resolutionRate = totalCount > 0 ? Math.round((resolvedCount / totalCount) * 100) : 100;
   const avgRating = totalCount > 0 ? (responses.reduce((sum, r) => sum + Number(r.overallRating || 5), 0) / totalCount).toFixed(1) : '5.0';
@@ -551,8 +554,8 @@ export function printFeedbackReport(params: PrintFeedbackReportParams) {
       </thead>
       <tbody>
         ${responses.slice(0, 25).map(r => {
-          const ou = officeUseByResponse[r.uhid];
-          const isRes = !!(ou?.reviewOfComplaint || ou?.inchargeName);
+          const ou = (r.id ? officeUseByResponse[String(r.id)] : undefined) || r.officeUse || (!r.id && r.uhid ? officeUseByResponse[r.uhid] : undefined);
+          const isRes = !!(ou?.reviewOfComplaint || ou?.inchargeName || ou?.correctiveAction || ou?.status === 'Reviewed');
           return `
             <tr>
               <td>${r.date || today}</td>
