@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "npm --prefix frontend_source run build",
+    "test": "node --experimental-test-module-mocks --test tests/hms.test.mjs",
     "vercel-build": "npm --prefix frontend_source install && npm --prefix frontend_source run build"
   },
   "dependencies": {

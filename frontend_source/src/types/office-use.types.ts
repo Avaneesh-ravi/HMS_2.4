@@ -4,7 +4,10 @@ export interface OfficeUseData {
   correctiveAction: string;
   preventiveAction: string;
   inchargeName: string;
+  status?: string;
 }
+
+export type OfficeUse = OfficeUseData;
 
 export interface OfficeUseModalProps {
   isOpen: boolean;

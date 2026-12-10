@@ -113,6 +113,12 @@ CREATE TABLE IF NOT EXISTS public.feedback_submission (
     department_id INTEGER NOT NULL,
     feedback_form_id BIGINT NOT NULL,
     submission_date TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    visit_type CHARACTER VARYING(10) DEFAULT NULL::character varying,
+    op_no CHARACTER VARYING(50) DEFAULT NULL::character varying,
+    op_date DATE,
+    ip_no CHARACTER VARYING(50) DEFAULT NULL::character varying,
+    admission_date DATE,
+    discharge_date DATE,
     status CHARACTER VARYING(100) DEFAULT 'Pending'::character varying,
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -206,6 +212,7 @@ CREATE TABLE IF NOT EXISTS public.rating_question (
 -- -------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.ratings (
     rating_id BIGINT NOT NULL,
+    submission_id BIGINT,
     question_id INTEGER NOT NULL,
     feedback_form_id BIGINT NOT NULL,
     hospital_id INTEGER NOT NULL,
@@ -220,6 +227,7 @@ CREATE TABLE IF NOT EXISTS public.ratings (
 -- -------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.referral (
     referral_id INTEGER NOT NULL,
+    submission_id BIGINT,
     patient_id BIGINT NOT NULL,
     referral_source CHARACTER VARYING(100) DEFAULT NULL::character varying,
     referral_other_text CHARACTER VARYING(255) DEFAULT NULL::character varying,

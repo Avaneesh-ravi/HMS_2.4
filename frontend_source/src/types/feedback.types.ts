@@ -1,9 +1,83 @@
+export interface HospitalOption {
+  id: number;
+  hospitalId?: number;
+  hospitalCode?: string;
+  slug?: string;
+  name: string;
+  logo: string | null;
+  address: string | null;
+  contactNumber: string | null;
+  email?: string | null;
+}
+
+export interface PatientInfo {
+  uhid: string;
+  firstName: string;
+  lastName: string;
+  age: string;
+  gender: string;
+  mobile: string;
+  mobileOtpSent: boolean;
+  mobileOtp: string;
+  mobileVerified: boolean;
+  email: string;
+  emailOtpSent: boolean;
+  emailOtp: string;
+  emailVerified: boolean;
+  city: string;
+  state: string;
+  country: string;
+  pincode: string;
+  address: string;
+  visitType: 'OP' | 'IP' | '';
+  opNo: string;
+  opDate: Date | null;
+  ipNo: string;
+  ipDate: Date | null;
+  admissionDate: Date | null;
+  dischargeDate: Date | null;
+}
+
+export interface FeedbackRatings {
+  reception: number;
+  admission: number;
+  billing: number;
+  doctor: number;
+  nursing: number;
+  pharmacy: number;
+  lab: number;
+  insurance: number;
+  food: number;
+  physiotherapy: number;
+  bloodBank: number;
+  cleanliness: number;
+  overall: number;
+}
+
+export interface Appreciation {
+  id: number;
+  name: string;
+  department: string;
+  note: string;
+}
+
+export interface WhyChooseUs {
+  selfDecision: boolean;
+  advertisement: boolean;
+  friendsRelatives: boolean;
+  corporate: boolean;
+  employee: boolean;
+  referralDoctor: boolean;
+  others: boolean;
+}
+
 export interface Question {
   id: string;
   label: string;
   tamilLabel: string;
-  ratingMode: 'emoji' | 'star';
+  ratingMode: 'emoji' | 'star' | string;
   category?: string;
+  cardColor?: string;
   backgroundColor?: string;
   icon?: string;
   describeIssueTrigger?: string;
@@ -15,6 +89,9 @@ export interface YesNoQuestionItem {
   label: string;
   tamilLabel?: string;
   category?: string;
+  describeIssueTrigger?: string;
+  describe_issue_trigger?: string;
+  backgroundColor?: string;
   isDeleted?: boolean;
 }
 
@@ -27,6 +104,8 @@ export interface FeedbackResponse {
   uhid: string;
   patientName: string;
   date: string;
+  created_at?: string;
+  submittedAt?: string;
   overallRating: number;
   consolidatedRating?: number;
   wouldRecommend: boolean;
@@ -55,14 +134,15 @@ export interface FeedbackResponse {
     correctiveAction: string;
     preventiveAction: string;
     inchargeName: string;
+    status?: string;
   };
 }
 
 export interface RatingQuestionBreakdown {
   id: string;
   label: string;
-  tamilLabel: string;
-  category: string;
+  tamilLabel?: string;
+  category?: string;
   averageScore: number;
   totalRated: number;
   count5: number;
@@ -81,13 +161,14 @@ export interface RatingQuestionBreakdown {
 export interface YesNoQuestionBreakdown {
   id: string;
   label: string;
-  tamilLabel: string;
-  category: string;
+  tamilLabel?: string;
+  category?: string;
   totalAnswered: number;
   yesCount: number;
   noCount: number;
   yesPercent: number;
   noPercent: number;
+  remarks?: any[];
   isDeleted?: boolean;
 }
 

@@ -27,7 +27,7 @@ export function generateFeedbackReportExcel(
   departmentReportData: DepartmentReportData[],
   filteredResponses: FeedbackResponse[],
   officeUseByResponse: Record<string, any>,
-  hospitalName: string = 'Apollo Healthcare Center'
+  hospitalName: string = 'Healthcare Center'
 ): string {
   let html = `
   <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
@@ -146,7 +146,7 @@ export function generateFeedbackReportExcel(
           <td class="num-cell">${yq.yesCount}</td>
           <td class="num-cell">${yq.noCount}</td>
           <td class="num-cell">${yq.yesPercent}%</td>
-          <td class="num-cell">${yq.remarks.length}</td>
+          <td class="num-cell">${(yq.remarks || []).length}</td>
         </tr>
       `;
     });
@@ -177,7 +177,7 @@ export function generateFeedbackReportExcel(
   `;
 
   filteredResponses.forEach(r => {
-    const ou = officeUseByResponse[r.uhid] || officeUseByResponse[String(r.id)] || r.officeUse || {};
+    const ou = (r.id ? officeUseByResponse[String(r.id)] : undefined) || r.officeUse || (!r.id && r.uhid ? officeUseByResponse[r.uhid] : undefined) || {};
     const isResolved = !!(ou.reviewOfComplaint || ou.inchargeName || ou.status === 'Reviewed');
     html += `
       <tr>
@@ -185,7 +185,7 @@ export function generateFeedbackReportExcel(
         <td>${escapeXML(r.patientName || '')}</td>
         <td>${escapeXML(r.visitType || 'OP')}</td>
         <td>${escapeXML(r.date || '')}</td>
-        <td>${escapeXML(r.departmentName || 'Cardiology')}</td>
+        <td>${escapeXML(r.departmentName || 'General Care')}</td>
         <td class="center-cell">${escapeXML(typeof r.overallRating === 'number' ? r.overallRating.toFixed(1) : r.overallRating)}</td>
         <td class="center-cell">${r.wouldRecommend ? 'Yes' : 'No'}</td>
         <td class="${isResolved ? 'badge-resolved' : 'badge-pending'}">${isResolved ? 'Resolved' : 'Pending Action'}</td>
@@ -229,7 +229,7 @@ export function generateFeedbackReportCSV(
   departmentReportData: DepartmentReportData[],
   filteredResponses: FeedbackResponse[],
   officeUseByResponse: Record<string, any>,
-  hospitalName: string = 'Apollo Healthcare Center'
+  hospitalName: string = 'Healthcare Center'
 ): string {
   const rows: string[] = [];
 
@@ -301,7 +301,7 @@ export function generateFeedbackReportCSV(
         yq.yesCount,
         yq.noCount,
         `"${yq.yesPercent}%"`,
-        yq.remarks.length
+        (yq.remarks || []).length
       ].join(','));
     });
   });
@@ -327,14 +327,14 @@ export function generateFeedbackReportCSV(
   ].join(','));
 
   filteredResponses.forEach(r => {
-    const ou = officeUseByResponse[r.uhid] || officeUseByResponse[String(r.id)] || r.officeUse || {};
+    const ou = (r.id ? officeUseByResponse[String(r.id)] : undefined) || r.officeUse || (!r.id && r.uhid ? officeUseByResponse[r.uhid] : undefined) || {};
     const isResolved = !!(ou.reviewOfComplaint || ou.inchargeName || ou.status === 'Reviewed');
     rows.push([
       `"${(r.uhid || '').replace(/"/g, '""')}"`,
       `"${(r.patientName || '').replace(/"/g, '""')}"`,
       `"${(r.visitType || 'OP').replace(/"/g, '""')}"`,
       `"${(r.date || '').replace(/"/g, '""')}"`,
-      `"${(r.departmentName || 'Cardiology').replace(/"/g, '""')}"`,
+      `"${(r.departmentName || 'General Care').replace(/"/g, '""')}"`,
       `"${typeof r.overallRating === 'number' ? r.overallRating.toFixed(1) : r.overallRating}"`,
       `"${r.wouldRecommend ? 'Yes' : 'No'}"`,
       `"${isResolved ? 'Resolved' : 'Pending Action'}"`,

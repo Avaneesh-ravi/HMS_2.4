@@ -1,7 +1,27 @@
-import { REAL_DB_RESPONSES, REAL_DB_QUESTIONS, REAL_DB_YESNO, REAL_DB_DEPARTMENTS, REAL_DB_QUESTIONS_BY_HOSPITAL, REAL_DB_YESNO_BY_HOSPITAL, REAL_DB_DEPARTMENTS_BY_HOSPITAL } from '../real_db_data';
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { BrandingSettings, Question, FeedbackResponse } from '../../types';
-import { generateFeedbackReportExcel, downloadExcel, generateFeedbackReportCSV, downloadCSV, printFeedbackDetail, printFeedbackReport } from '../../services';
+import {
+  BrandingSettings,
+  Question,
+  FeedbackResponse,
+  OfficeUse,
+  SidebarItem,
+  FormBuilderTab,
+  AdminDashboardProps
+} from '../../types';
+import {
+  generateFeedbackReportExcel,
+  downloadExcel,
+  generateFeedbackReportCSV,
+  downloadCSV,
+  printFeedbackDetail,
+  printFeedbackReport,
+  getEffectiveHospitalId,
+  fetchResponsesForHospital,
+  fetchQuestionsConfig,
+  persistOfficeUseAction,
+  saveBrandingConfig,
+  saveQuestionsConfig
+} from '../../services';
 import { AdminSidebar } from './admin/AdminSidebar';
 import { AdminHeader } from './admin/AdminHeader';
 import { OfficeUseModal } from './admin/OfficeUseModal';
@@ -34,75 +54,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 
-type SidebarItem = 'overview' | 'branding' | 'form-builder' | 'responses' | 'display' | 'office-use';
-type FormBuilderTab = 'service-feedback' | 'additional-details' | 'page-merge' | 'language' | 'departments';
-
-interface BrandingSettings {
-  logo: string;
-  hospitalName: string;
-  address: string;
-  contactNumber: string;
-  email: string;
-}
-
-interface Question {
-  id: string;
-  label: string;
-  tamilLabel: string;
-  ratingMode: 'emoji' | 'star';
-  category?: string;
-  backgroundColor?: string;
-  icon?: string;
-  describeIssueTrigger?: string;
-}
-
-interface FeedbackResponse {
-  id?: number | string;
-  departmentId?: number;
-  departmentName?: string;
-  rawRatings?: any[];
-  rawYesNo?: any[];
-  uhid: string;
-  patientName: string;
-  date: string;
-  overallRating: number;
-  consolidatedRating?: number;
-  wouldRecommend: boolean;
-  ratings: Record<string, number>;
-  yesNoAnswers: Record<string, boolean | null>;
-  suggestions: string;
-  appreciations: Array<{ name: string; department: string; note: string }>;
-  visitType: 'OP' | 'IP';
-  ipNumber?: string;
-  ipDate?: string;
-  opNumber?: string;
-  opDate?: string;
-  admissionDate?: string;
-  dischargeDate?: string;
-  mobile: string;
-  email: string;
-  address: string;
-  city: string;
-  state: string;
-  pincode: string;
-  country: string;
-  whyChooseUs: string[];
-}
-
-interface OfficeUse {
-  reviewOfComplaint: string;
-  dateOfReview: string;
-  correctiveAction: string;
-  preventiveAction: string;
-  inchargeName: string;
-}
-
-interface AdminDashboardProps {
-  onClose: () => void;
-  onLogout: () => void;
-  onBrandingUpdate: (branding: BrandingSettings) => void;
-  currentBranding: BrandingSettings;
-}
+// Shared Admin & Feedback types imported from ../../types
 
 const presetColors = [
   '#fef3c7', '#fce7f3', '#ede9fe', '#dbeafe', '#dcfce7', '#ffedd5', '#f0fdfa', '#f1f5f9',
@@ -437,36 +389,30 @@ const parseDateToMs = (dStr: any): number => {
 
 const deduplicateResponses = (list: FeedbackResponse[]): FeedbackResponse[] => {
   const seenIds = new Set<string>();
-  const seenSignatures = new Set<string>();
+  const seenFallbackKeys = new Set<string>();
   const unique: FeedbackResponse[] = [];
 
   for (const r of list) {
     const rId = String(r.id || '').trim();
     const uhid = String(r.uhid || '').toLowerCase().trim();
-    const name = String(r.patientName || '').toLowerCase().trim();
-    const mobile = String(r.mobile || '').replace(/\D/g, '').slice(-10);
-    const date = String(r.date || '').trim();
+    const date = String(r.submittedAt || r.created_at || r.date || '').trim();
+    const visitType = String(r.visitType || '').trim();
 
-    // Skip duplicate IDs
-    if (rId && seenIds.has(rId)) continue;
-    // Skip duplicate UHIDs (if not generic/empty)
-    if (uhid && !uhid.startsWith('uhid') && seenIds.has(uhid)) continue;
-
-    // Skip duplicate patient submissions on the same date/mobile
-    const signature = `${name}_${mobile || date}`;
-    if (name && name !== 'patient' && name !== 'anonymous' && seenSignatures.has(signature)) {
-      continue;
+    if (rId) {
+      if (seenIds.has(rId)) continue;
+      seenIds.add(rId);
+    } else if (uhid) {
+      const fallbackKey = `${uhid}_${date}_${visitType}`;
+      if (seenFallbackKeys.has(fallbackKey)) continue;
+      seenFallbackKeys.add(fallbackKey);
     }
 
-    if (rId) seenIds.add(rId);
-    if (uhid) seenIds.add(uhid);
-    if (name && name !== 'patient' && name !== 'anonymous') seenSignatures.add(signature);
     unique.push(r);
   }
   // Sort newest first: descending by date, then descending by id
   return unique.sort((a, b) => {
-    const tA = parseDateToMs(a.created_at || a.date);
-    const tB = parseDateToMs(b.created_at || b.date);
+    const tA = parseDateToMs(a.created_at || a.submittedAt || a.date);
+    const tB = parseDateToMs(b.created_at || b.submittedAt || b.date);
     if (tB !== tA) return tB - tA;
     const idA = parseInt(String(a.id || 0), 10) || 0;
     const idB = parseInt(String(b.id || 0), 10) || 0;
@@ -474,83 +420,38 @@ const deduplicateResponses = (list: FeedbackResponse[]): FeedbackResponse[] => {
   });
 };
 
-const DEFAULT_HOSPITAL_BRANDING: Record<number, BrandingSettings> = {
-  1: {
-    logo: '',
-    hospitalName: 'Apollo Healthcare Center',
-    address: 'Erode, Tamil Nadu',
-    contactNumber: '+91 44 1234 5678',
-    email: 'contact@apollo.com'
-  },
-  2: {
-    logo: '',
-    hospitalName: 'City Medical Centre',
-    address: '23 Bengaluru Main Road, Bengaluru, Karnataka',
-    contactNumber: '04496001338',
-    email: 'citymedicalcentre@hospital.example.com'
-  },
-  3: {
-    logo: '',
-    hospitalName: 'Government Hospital',
-    address: '155 Coimbatore Main Road, Coimbatore, Tamil Nadu',
-    contactNumber: '04408386379',
-    email: 'governmenthospital@hospital.example.com'
-  }
-};
-
 const filterResponsesByHospital = (list: any[], targetHid: number | string): any[] => {
-  const hidNum = parseInt(String(targetHid), 10) || 1;
+  const targetStr = String(targetHid || '').trim();
+  if (!targetStr) return list;
   return list.filter(r => {
-    const itemHid = r.hospital_id || r.hospitalId;
-    if (itemHid !== undefined && itemHid !== null) {
-      return parseInt(String(itemHid), 10) === hidNum;
+    const itemHid = r.hospital_id ?? r.hospitalId;
+    if (itemHid !== undefined && itemHid !== null && String(itemHid).trim() !== '') {
+      return String(itemHid).trim() === targetStr;
     }
-    const u = String(r.uhid || '').toUpperCase();
-    if (hidNum === 1) return u.startsWith('APL') || u.startsWith('ABC') || (!u.startsWith('CMC') && !u.startsWith('GH'));
-    if (hidNum === 2) return u.startsWith('CMC') || u.startsWith('CTY');
-    if (hidNum === 3) return u.startsWith('GH') || u.startsWith('GOV');
     return false;
   });
 };
 
-const getAuthHeaders = (): Record<string, string> => {
-  try {
-    const token = sessionStorage.getItem('hms_admin_token');
-    if (token) return { Authorization: `Bearer ${token}` };
-  } catch (e) {}
+const resolveOfficeUseRecord = (
+  map: Record<string, OfficeUse>,
+  item: { id?: string | number; uhid?: string; officeUse?: Partial<OfficeUse> }
+): Partial<OfficeUse> => {
+  const idKey = item.id !== undefined && item.id !== null && String(item.id).trim() !== '' ? String(item.id).trim() : '';
+  if (idKey && map[idKey]) return map[idKey];
+  if (item.officeUse) return item.officeUse;
+  if (!idKey && item.uhid && map[item.uhid]) return map[item.uhid];
   return {};
 };
 
-const getEffectiveHospitalId = () => {
-  try {
-    const urlParams = new URLSearchParams(window.location.search);
-    const qHid = urlParams.get('hospital_id') || urlParams.get('id');
-    if (qHid) {
-      const s = String(qHid).toLowerCase().trim();
-      if (s === '1' || s === 'apl-8092' || s.includes('apl') || s.includes('apollo')) return '1';
-      if (s === '2' || s === 'cmc-4719' || s.includes('cmc') || s.includes('city')) return '2';
-      if (s === '3' || s === 'gov-3185' || s.includes('gov') || s.includes('gh')) return '3';
-      const cleanDigits = s.replace(/\D/g, '');
-      if (cleanDigits) {
-        const n = parseInt(cleanDigits, 10);
-        if (!isNaN(n) && n > 0) return String(n);
-      }
-    }
-  } catch (e) {}
-  if ((window as any).ADMIN_HOSPITAL_ID) return String((window as any).ADMIN_HOSPITAL_ID);
-  const saved = localStorage.getItem('selected_hospital_id');
-  if (saved) {
-    const s = String(saved).toLowerCase().trim();
-    if (s === '1' || s === 'apl-8092' || s.includes('apl') || s.includes('apollo')) return '1';
-    if (s === '2' || s === 'cmc-4719' || s.includes('cmc') || s.includes('city')) return '2';
-    if (s === '3' || s === 'gov-3185' || s.includes('gov') || s.includes('gh')) return '3';
-    const cleanDigits = s.replace(/\D/g, '');
-    if (cleanDigits) {
-      const n = parseInt(cleanDigits, 10);
-      if (!isNaN(n) && n > 0) return String(n);
-    }
-  }
-  return '1';
+const isOfficeUseResolvedRecord = (ou?: Partial<OfficeUse>): boolean => {
+  return !!(
+    ou &&
+    (ou.reviewOfComplaint ||
+      ou.inchargeName ||
+      ou.correctiveAction ||
+      ou.dateOfReview ||
+      (ou.status && ou.status !== 'Pending'))
+  );
 };
 
 export function AdminDashboard({ 
@@ -581,12 +482,13 @@ export function AdminDashboard({
 
   const [brandingSettings, setBrandingSettings] = useState<BrandingSettings>(() => {
     const hid = getEffectiveHospitalId();
-    const hidNum = parseInt(hid, 10);
     try {
-      const saved = localStorage.getItem(`hms_branding_hospital_${hid}`);
-      if (saved) return JSON.parse(saved);
+      if (hid) {
+        const saved = localStorage.getItem(`hms_branding_hospital_${hid}`);
+        if (saved) return JSON.parse(saved);
+      }
     } catch (e) {}
-    return DEFAULT_HOSPITAL_BRANDING[hidNum] || currentBranding;
+    return currentBranding;
   });
   const [logoPreview, setLogoPreview] = useState<string>(brandingSettings.logo);
   const [ouSaved, setOuSaved] = useState<boolean>(false);
@@ -594,76 +496,76 @@ export function AdminDashboard({
 
   const [questions, setQuestions] = useState<Question[]>(() => {
     const hid = getEffectiveHospitalId();
-    const hidNum = parseInt(hid, 10);
     try {
-      const saved = localStorage.getItem(`hms_questions_hospital_${hid}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (hid) {
+        const saved = localStorage.getItem(`hms_questions_hospital_${hid}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
       }
     } catch (e) {}
-    const hospQuestions = REAL_DB_QUESTIONS_BY_HOSPITAL[hidNum];
-    if (hospQuestions && hospQuestions.length > 0) return hospQuestions as Question[];
-    return REAL_DB_QUESTIONS as Question[];
+    return [];
   });
 
   const [yesNoQuestions, setYesNoQuestions] = useState<Omit<Question, 'ratingMode' | 'category'>[]>(() => {
     const hid = getEffectiveHospitalId();
-    const hidNum = parseInt(hid, 10);
     try {
-      const saved = localStorage.getItem(`hms_yesno_hospital_${hid}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (hid) {
+        const saved = localStorage.getItem(`hms_yesno_hospital_${hid}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
       }
     } catch (e) {}
-    const hospYesNo = REAL_DB_YESNO_BY_HOSPITAL[hidNum];
-    if (hospYesNo && hospYesNo.length > 0) return hospYesNo;
-    return REAL_DB_YESNO;
+    return [];
   });
 
   const [departments, setDepartments] = useState<string[]>(() => {
     const hid = getEffectiveHospitalId();
-    const hidNum = parseInt(hid, 10);
     try {
-      const saved = localStorage.getItem(`hms_departments_hospital_${hid}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (hid) {
+        const saved = localStorage.getItem(`hms_departments_hospital_${hid}`);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
       }
     } catch (e) {}
-    const hospDepts = REAL_DB_DEPARTMENTS_BY_HOSPITAL[hidNum];
-    if (hospDepts && hospDepts.length > 0) return hospDepts;
-    return REAL_DB_DEPARTMENTS;
+    return [];
   });
 
   const updateQuestions = (updated: Question[]) => {
     setQuestions(updated);
     const hid = getEffectiveHospitalId();
-    try {
-      localStorage.setItem(`hms_questions_hospital_${hid}`, JSON.stringify(updated));
-      localStorage.setItem('hms_saved_questions', JSON.stringify(updated));
-    } catch (e) {}
+    if (hid) {
+      try {
+        localStorage.setItem(`hms_draft_questions_hospital_${hid}`, JSON.stringify(updated));
+      } catch (e) {}
+    }
     onQuestionsChange?.(updated);
   };
 
   const updateYesNoQuestions = (updated: any[]) => {
     setYesNoQuestions(updated);
     const hid = getEffectiveHospitalId();
-    try {
-      localStorage.setItem(`hms_yesno_hospital_${hid}`, JSON.stringify(updated));
-      localStorage.setItem('hms_saved_yesno', JSON.stringify(updated));
-    } catch (e) {}
+    if (hid) {
+      try {
+        localStorage.setItem(`hms_draft_yesno_hospital_${hid}`, JSON.stringify(updated));
+      } catch (e) {}
+    }
     onYesNoQuestionsChange?.(updated);
   };
 
   const updateDepartments = (updated: string[]) => {
     setDepartments(updated);
     const hid = getEffectiveHospitalId();
-    try {
-      localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(updated));
-      localStorage.setItem('hms_saved_departments', JSON.stringify(updated));
-    } catch (e) {}
+    if (hid) {
+      try {
+        localStorage.setItem(`hms_draft_departments_hospital_${hid}`, JSON.stringify(updated));
+      } catch (e) {}
+    }
     onDepartmentsChange?.(updated);
   };
 
@@ -682,8 +584,10 @@ export function AdminDashboard({
   const [officeUseEditing, setOfficeUseEditing] = useState(false);
 
   const getSavedOfficeUse = (): Record<string, OfficeUse> => {
+    const hid = getEffectiveHospitalId();
+    if (!hid) return {};
     try {
-      const saved = localStorage.getItem('hms_saved_office_use');
+      const saved = localStorage.getItem(`hms_office_use_hospital_${hid}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && typeof parsed === 'object') return parsed;
@@ -695,13 +599,14 @@ export function AdminDashboard({
   const [officeUseByResponse, setOfficeUseByResponse] = useState<Record<string, OfficeUse>>(() => getSavedOfficeUse());
   const [officeUseModalResponse, setOfficeUseModalResponse] = useState<FeedbackResponse | null>(null);
   const [officeUseModalData, setOfficeUseModalData] = useState<OfficeUse>({ reviewOfComplaint: '', dateOfReview: '', correctiveAction: '', preventiveAction: '', inchargeName: '' });
+  const [isSavingOfficeUse, setIsSavingOfficeUse] = useState(false);
   const [layoutMode, setLayoutMode] = useState<'2-column' | '1-column'>(() => {
     const hid = getEffectiveHospitalId();
     try {
-      const savedHosp = localStorage.getItem(`hms_layout_mode_hospital_${hid}`);
-      if (savedHosp === '1-column' || savedHosp === '2-column') return savedHosp;
-      const saved = localStorage.getItem('hms_layout_mode');
-      if (saved === '1-column' || saved === '2-column') return saved;
+      if (hid) {
+        const savedHosp = localStorage.getItem(`hms_layout_mode_hospital_${hid}`);
+        if (savedHosp === '1-column' || savedHosp === '2-column') return savedHosp;
+      }
     } catch (e) {}
     return '2-column';
   });
@@ -710,10 +615,10 @@ export function AdminDashboard({
   const [combinePages, setCombinePages] = useState<boolean>(() => {
     const hid = getEffectiveHospitalId();
     try {
-      const savedHosp = localStorage.getItem(`hms_combine_pages_hospital_${hid}`);
-      if (savedHosp !== null) return savedHosp === 'true';
-      const saved = localStorage.getItem('hms_combine_pages');
-      if (saved !== null) return saved === 'true';
+      if (hid) {
+        const savedHosp = localStorage.getItem(`hms_combine_pages_hospital_${hid}`);
+        if (savedHosp !== null) return savedHosp === 'true';
+      }
     } catch (e) {}
     return false;
   });
@@ -732,140 +637,7 @@ export function AdminDashboard({
     inchargeName: '',
   });
 
-  const getApiUrl = (endpoint: string) => {
-    const p = window.location.pathname;
-    if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-    if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-    return `/api/backend/ajax/${endpoint}`;
-  };
-
-  const mockResponses: FeedbackResponse[] = [
-    {
-      uhid: 'UHID1234',
-      patientName: 'Rajesh Kumar',
-      date: '11/05/2024',
-      overallRating: 5,
-      wouldRecommend: true,
-      ratings: {
-        reception: 5,
-        admission: 4,
-        billing: 5,
-        doctor: 5,
-        nursing: 5,
-        pharmacy: 4,
-        lab: 5,
-        insurance: 4,
-        food: 3,
-        physiotherapy: 5,
-        bloodBank: 5,
-        cleanliness: 5
-      },
-      yesNoAnswers: {
-        cleanlinessIssue: false,
-        costExplained: true,
-        wouldRecommend: true
-      },
-      suggestions: 'Excellent service! The staff was very professional and caring.',
-      appreciations: [
-        { name: 'Dr. Sharma', department: 'Doctor', note: 'Very caring and knowledgeable' }
-      ],
-      visitType: 'IP',
-      ipNumber: 'IP12345',
-      ipDate: '2024-05-08',
-      admissionDate: '2024-05-08',
-      dischargeDate: '2024-05-11',
-      mobile: '+91 98765 43210',
-      email: 'rajesh.kumar@email.com',
-      address: '45 MG Road, T Nagar',
-      city: 'Chennai',
-      state: 'Tamil Nadu',
-      pincode: '600017',
-      country: 'India',
-      whyChooseUs: ['Self Decision', 'Friends / Relatives']
-    },
-    {
-      uhid: 'UHID2345',
-      patientName: 'Priya Menon',
-      date: '12/05/2024',
-      overallRating: 4,
-      wouldRecommend: true,
-      ratings: {
-        reception: 4,
-        admission: 4,
-        billing: 4,
-        doctor: 5,
-        nursing: 4,
-        pharmacy: 4,
-        lab: 4,
-        insurance: 3,
-        food: 4,
-        physiotherapy: 0,
-        bloodBank: 0,
-        cleanliness: 4
-      },
-      yesNoAnswers: {
-        cleanlinessIssue: false,
-        costExplained: true,
-        wouldRecommend: true
-      },
-      suggestions: 'Good experience overall. Food quality could be improved.',
-      appreciations: [],
-      visitType: 'OP',
-      opNumber: 'OP67890',
-      opDate: '2024-05-12',
-      mobile: '+91 98123 45678',
-      email: 'priya.menon@email.com',
-      address: '12 Anna Nagar West',
-      city: 'Chennai',
-      state: 'Tamil Nadu',
-      pincode: '600040',
-      country: 'India',
-      whyChooseUs: ['Advertisement / News', 'Corporate']
-    },
-    {
-      uhid: 'UHID3456',
-      patientName: 'Mohammed Ali',
-      date: '13/05/2024',
-      overallRating: 4,
-      wouldRecommend: true,
-      ratings: {
-        reception: 5,
-        admission: 4,
-        billing: 3,
-        doctor: 5,
-        nursing: 5,
-        pharmacy: 4,
-        lab: 4,
-        insurance: 4,
-        food: 3,
-        physiotherapy: 4,
-        bloodBank: 0,
-        cleanliness: 5
-      },
-      yesNoAnswers: {
-        cleanlinessIssue: false,
-        costExplained: false,
-        wouldRecommend: true
-      },
-      suggestions: 'Please explain costs more clearly at admission.',
-      appreciations: [
-        { name: 'Nurse Mary', department: 'Nursing', note: 'Very attentive and helpful' }
-      ],
-      visitType: 'IP',
-      ipNumber: 'IP23456',
-      ipDate: '2024-05-10',
-      admissionDate: '2024-05-10',
-      dischargeDate: '2024-05-13',
-      mobile: '+91 99876 54321',
-      email: 'mohammed.ali@email.com',
-      address: '78 Velachery Main Road',
-      city: 'Chennai',
-      state: 'Tamil Nadu',
-      pincode: '600042',
-      country: 'India',
-      whyChooseUs: ['Referral Doctor', 'Employee']
-    }
-  ];
+  // All responses are fetched dynamically from backend APIs / PostgreSQL
 
   // Helper to reliably check recommendation status across all question formats and historical data
   const getIsRecommended = useCallback((r: FeedbackResponse): boolean => {
@@ -882,7 +654,7 @@ export function AdminDashboard({
     if (r.yesNoAnswers && Object.keys(r.yesNoAnswers).length > 0) {
       for (const [k, v] of Object.entries(r.yesNoAnswers)) {
         const kStr = String(k).toLowerCase();
-        if (kStr.includes('refer') || kStr.includes('recommend') || kStr.includes('family') || kStr.includes('friend') || kStr === '42' || kStr === '3') {
+        if (kStr.includes('refer') || kStr.includes('recommend') || kStr.includes('family') || kStr.includes('friend')) {
           if (v !== null && v !== undefined) {
             const ansObj = v as any;
             const a = typeof ansObj === 'object' ? String(ansObj.answer).toLowerCase() : String(ansObj).toLowerCase();
@@ -894,33 +666,7 @@ export function AdminDashboard({
     return r.wouldRecommend === true || (r.wouldRecommend as any) === 1 || String(r.wouldRecommend).toLowerCase() === 'yes';
   }, []);
 
-  const [responses, setResponses] = useState<FeedbackResponse[]>(() => {
-    const hidNum = parseInt(getEffectiveHospitalId(), 10) || 1;
-    const savedOfficeUse = getSavedOfficeUse();
-    let baseList: FeedbackResponse[] = [];
-    try {
-      const newSubs = JSON.parse(localStorage.getItem('hms_new_submissions') || '[]');
-      const hospitalNewSubs = Array.isArray(newSubs) ? filterResponsesByHospital(newSubs, hidNum) : [];
-      const hospitalStatic = filterResponsesByHospital(REAL_DB_RESPONSES as any[], hidNum);
-      if (hospitalNewSubs.length > 0) {
-        baseList = [...hospitalNewSubs, ...hospitalStatic];
-      } else {
-        baseList = hospitalStatic;
-      }
-    } catch (e) {
-      baseList = filterResponsesByHospital(REAL_DB_RESPONSES as any[], hidNum);
-    }
-    const mapped = baseList.map(r => {
-      const keyUhid = r.uhid;
-      const keyId = String(r.id);
-      const ou = savedOfficeUse[keyUhid] || savedOfficeUse[keyId] || r.officeUse;
-      if (ou && (ou.reviewOfComplaint || ou.inchargeName || ou.correctiveAction || ou.dateOfReview)) {
-        return { ...r, officeUse: { ...ou, status: ou.status || 'Reviewed' }, isResolved: true };
-      }
-      return r;
-    });
-    return deduplicateResponses(mapped);
-  });
+  const [responses, setResponses] = useState<FeedbackResponse[]>([]);
   const [isLoadingResponses, setIsLoadingResponses] = useState<boolean>(true);
   const [apiError, setApiError] = useState<string | null>(null);
 
@@ -928,58 +674,49 @@ export function AdminDashboard({
 
   const fetchResponses = useCallback(() => {
     setIsRefreshingResponses(true);
-    const getApiUrl = (endpoint: string) => {
-      const p = window.location.pathname;
-      if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-      if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-      return `/api/backend/ajax/${endpoint}`;
-    };
-    
+
     const hid = getEffectiveHospitalId();
-    const hidNum = parseInt(hid, 10) || 1;
     const savedOfficeUse = getSavedOfficeUse();
     const mergedOfficeUse: Record<string, OfficeUse> = { ...savedOfficeUse };
 
     const tryFetch = async () => {
-      let data: any = null;
-      const endpoints = [
-        `/api/get-responses?hospital_id=${hid}`,
-        getApiUrl(`get-responses.php?hospital_id=${hid}`),
-        `api/get-responses.php?hospital_id=${hid}`,
-        `../get-responses.js?hospital_id=${hid}`
-      ];
-
-      for (const ep of endpoints) {
-        try {
-          const res = await fetch(ep, { headers: { ...getAuthHeaders() }, credentials: 'include' });
-          if (res.ok) {
-            const json = await res.json();
-            if (json && json.success && Array.isArray(json.data) && json.data.length > 0) {
-              data = json;
-              break;
-            }
-          }
-        } catch (e) {}
+      if (!hid) {
+        setApiError('Unable to determine the selected hospital.');
+        setResponses([]);
+        setIsLoadingResponses(false);
+        setIsRefreshingResponses(false);
+        return;
       }
 
-      if (data && data.success && Array.isArray(data.data) && data.data.length > 0) {
+      const result = await fetchResponsesForHospital(hid);
+      if (result.status === 401) {
+        try { sessionStorage.removeItem('hms_admin_token'); } catch (e) {}
+        toast.error('Admin session expired. Please sign in again.');
+        onLogout?.();
+        setIsLoadingResponses(false);
+        setIsRefreshingResponses(false);
+        return;
+      }
+      const data = result.ok ? result.data : null;
+      const lastErrorMsg = result.errorMessage;
+
+      if (data && data.success && Array.isArray(data.data)) {
         setApiError(null);
         if (data.hospital) {
-          const hasCustomBrand = localStorage.getItem(`hms_has_custom_branding_hospital_${hid}`) === 'true';
-          const savedBrandStr = localStorage.getItem(`hms_branding_hospital_${hid}`);
-          if (hasCustomBrand && savedBrandStr) {
+          const dbBranding = {
+            hospitalName: data.hospital.hospitalName || currentBranding.hospitalName || 'Healthcare Center',
+            address: data.hospital.address || currentBranding.address || '',
+            contactNumber: data.hospital.contactNumber || currentBranding.contactNumber || '',
+            email: data.hospital.email || currentBranding.email || '',
+            logo: data.hospital.logoUrl || currentBranding.logo || ''
+          };
+          setBrandingSettings(dbBranding);
+          setLogoPreview(dbBranding.logo);
+          if (hid) {
             try {
-              setBrandingSettings(JSON.parse(savedBrandStr));
+              localStorage.setItem(`hms_branding_hospital_${hid}`, JSON.stringify(dbBranding));
+              localStorage.removeItem(`hms_has_custom_branding_hospital_${hid}`);
             } catch (e) {}
-          } else {
-            const defaultBrand = DEFAULT_HOSPITAL_BRANDING[hidNum] || {};
-            setBrandingSettings({
-              hospitalName: data.hospital.hospitalName || defaultBrand.hospitalName || 'Apollo Healthcare Center',
-              address: data.hospital.address || defaultBrand.address || '123 Health Street, Chennai - 600001',
-              contactNumber: data.hospital.contactNumber || defaultBrand.contactNumber || '+91 44 1234 5678',
-              email: data.hospital.email || defaultBrand.email || 'contact@apollo.com',
-              logo: data.hospital.logoUrl || defaultBrand.logo || ''
-            });
           }
         }
 
@@ -1003,16 +740,11 @@ export function AdminDashboard({
             }
           }
 
-          const itemUhid = item.uhid;
-          const itemId = String(item.id);
-          const savedOu = mergedOfficeUse[itemUhid] || mergedOfficeUse[itemId];
+          const itemId = item.id !== undefined && item.id !== null ? String(item.id).trim() : '';
+          const savedOu = itemId ? mergedOfficeUse[itemId] : undefined;
           let finalOfficeUse = item.officeUse;
 
-          if (savedOu && (savedOu.reviewOfComplaint || savedOu.inchargeName || savedOu.correctiveAction || savedOu.dateOfReview)) {
-            finalOfficeUse = { ...savedOu, status: 'Reviewed' };
-            if (itemUhid) mergedOfficeUse[itemUhid] = finalOfficeUse;
-            if (itemId) mergedOfficeUse[itemId] = finalOfficeUse;
-          } else if (item.officeUse && (item.officeUse.reviewOfComplaint || item.officeUse.dateOfReview || item.officeUse.inchargeName || item.officeUse.correctiveAction)) {
+          if (item.officeUse && isOfficeUseResolvedRecord(item.officeUse)) {
             finalOfficeUse = {
               reviewOfComplaint: item.officeUse.reviewOfComplaint || '',
               dateOfReview: item.officeUse.dateOfReview || '',
@@ -1021,7 +753,9 @@ export function AdminDashboard({
               inchargeName: item.officeUse.inchargeName || '',
               status: item.officeUse.status || 'Reviewed'
             };
-            if (itemUhid) mergedOfficeUse[itemUhid] = finalOfficeUse;
+            if (itemId) mergedOfficeUse[itemId] = finalOfficeUse;
+          } else if (savedOu && isOfficeUseResolvedRecord(savedOu)) {
+            finalOfficeUse = { ...savedOu, status: savedOu.status || 'Reviewed' };
             if (itemId) mergedOfficeUse[itemId] = finalOfficeUse;
           }
 
@@ -1038,49 +772,38 @@ export function AdminDashboard({
             appreciations: item.rawAppreciations || item.appreciations || [],
             whyChooseUs: item.whyChooseUs || [],
             officeUse: finalOfficeUse,
-            isResolved: !!(finalOfficeUse?.reviewOfComplaint || finalOfficeUse?.inchargeName)
+            isResolved: isOfficeUseResolvedRecord(finalOfficeUse)
           };
         });
 
         setOfficeUseByResponse(mergedOfficeUse);
-        try { localStorage.setItem('hms_saved_office_use', JSON.stringify(mergedOfficeUse)); } catch (e) {}
+        if (hid) {
+          try { localStorage.setItem(`hms_office_use_hospital_${hid}`, JSON.stringify(mergedOfficeUse)); } catch (e) {}
+        }
 
         let finalResponses = fetchedResponses;
         try {
           const newSubs = JSON.parse(localStorage.getItem('hms_new_submissions') || '[]');
           if (Array.isArray(newSubs) && newSubs.length > 0) {
             const hospitalNewSubs = filterResponsesByHospital(newSubs, hid);
-            const fetchedUhids = new Set(fetchedResponses.map((r: any) => r.uhid));
-            const remainingNewSubs = hospitalNewSubs.filter((s: any) => !fetchedUhids.has(s.uhid)).map((s: any) => {
-              const ou = mergedOfficeUse[s.uhid] || mergedOfficeUse[String(s.id)] || s.officeUse;
-              return ou ? { ...s, officeUse: ou, isResolved: !!(ou.reviewOfComplaint || ou.inchargeName) } : s;
-            });
+            const fetchedIds = new Set(fetchedResponses.map((r: any) => String(r.id || '').trim()).filter(Boolean));
+            const remainingNewSubs = hospitalNewSubs
+              .filter((s: any) => {
+                const sid = String(s.id || '').trim();
+                return !sid || !fetchedIds.has(sid);
+              })
+              .map((s: any) => {
+                const ou = resolveOfficeUseRecord(mergedOfficeUse, s);
+                return isOfficeUseResolvedRecord(ou) ? { ...s, officeUse: ou, isResolved: true } : s;
+              });
             finalResponses = [...remainingNewSubs, ...fetchedResponses];
           }
         } catch (e) {}
         setResponses(deduplicateResponses(finalResponses));
       } else {
         setOfficeUseByResponse(mergedOfficeUse);
-        const hospitalStatic = filterResponsesByHospital(REAL_DB_RESPONSES as any[], hidNum);
-        let baseList = hospitalStatic;
-        try {
-          const newSubs = JSON.parse(localStorage.getItem('hms_new_submissions') || '[]');
-          if (Array.isArray(newSubs) && newSubs.length > 0) {
-            const hospitalNewSubs = filterResponsesByHospital(newSubs, hidNum);
-            const snapUhids = new Set(hospitalStatic.map((r: any) => r.uhid));
-            const uniqueNewSubs = hospitalNewSubs.filter((s: any) => !snapUhids.has(s.uhid));
-            baseList = [...uniqueNewSubs, ...hospitalStatic];
-          }
-        } catch (e) {}
-
-        const withOfficeUse = baseList.map((r: any) => {
-          const ou = mergedOfficeUse[r.uhid] || mergedOfficeUse[String(r.id)] || r.officeUse;
-          if (ou && (ou.reviewOfComplaint || ou.inchargeName || ou.correctiveAction || ou.dateOfReview)) {
-            return { ...r, officeUse: { ...ou, status: ou.status || 'Reviewed' }, isResolved: true };
-          }
-          return r;
-        });
-        setResponses(deduplicateResponses(withOfficeUse));
+        setApiError(lastErrorMsg || 'Unable to load feedback responses from server. Please try again.');
+        setResponses([]);
       }
       setIsLoadingResponses(false);
       setIsRefreshingResponses(false);
@@ -1108,57 +831,44 @@ export function AdminDashboard({
   }, [fetchResponses]);
 
   useEffect(() => {
-    const getApiUrl = (endpoint: string) => {
-      const p = window.location.pathname;
-      if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-      if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-      return `/api/backend/ajax/${endpoint}`;
-    };
     const hid = getEffectiveHospitalId();
+    if (!hid) return;
     const tryFetchQuestions = async () => {
-      const endpoints = [
-        `/api/get-questions?hospital_id=${hid}`,
-        getApiUrl(`get-questions.php?hospital_id=${hid}`),
-        `api/get-questions.php?hospital_id=${hid}`
-      ];
-      for (const ep of endpoints) {
+      const { ok: loaded, data, errorMessage: errMsg } = await fetchQuestionsConfig(hid, { includeAuth: true });
+      if (loaded && data && data.success && Array.isArray(data.data)) {
+        // Authoritative database configuration takes precedence over local defaults on load/cold start
+        setQuestions(data.data || []);
         try {
-          const res = await fetch(ep, { headers: { ...getAuthHeaders() }, credentials: 'include' });
-          if (res.ok) {
-            const data = await res.json();
-            if (data && data.success) {
-              const hasCustomConfig = localStorage.getItem(`hms_has_custom_config_hospital_${hid}`) === 'true';
-              if (!hasCustomConfig || data.is_custom) {
-                if (data.data && data.data.length > 0) {
-                  setQuestions(data.data);
-                  try { localStorage.setItem(`hms_questions_hospital_${hid}`, JSON.stringify(data.data)); } catch (e) {}
-                }
-                if (data.yesno_data && data.yesno_data.length > 0) {
-                  setYesNoQuestions(data.yesno_data);
-                  try { localStorage.setItem(`hms_yesno_hospital_${hid}`, JSON.stringify(data.yesno_data)); } catch (e) {}
-                }
-                if (data.settings) {
-                  if (data.settings.layoutMode) {
-                    setLayoutMode(data.settings.layoutMode);
-                    try { localStorage.setItem(`hms_layout_mode_hospital_${hid}`, data.settings.layoutMode); } catch (e) {}
-                  }
-                  if (data.settings.combinePages !== undefined) {
-                    setCombinePages(data.settings.combinePages);
-                    try { localStorage.setItem(`hms_combine_pages_hospital_${hid}`, String(data.settings.combinePages)); } catch (e) {}
-                  }
-                  if (data.settings.themeColor) setThemeColor(data.settings.themeColor);
-                  if (data.settings.fontSize) setFontSize(data.settings.fontSize);
-                  if (data.settings.showPageTitleLabels !== undefined) setShowPageTitleLabels(data.settings.showPageTitleLabels);
-                  if (data.settings.departments) {
-                    setDepartments(data.settings.departments);
-                    try { localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(data.settings.departments)); } catch (e) {}
-                  }
-                }
-              }
-              break;
-            }
-          }
+          localStorage.setItem(`hms_questions_hospital_${hid}`, JSON.stringify(data.data || []));
+          localStorage.removeItem(`hms_draft_questions_hospital_${hid}`);
         } catch (e) {}
+        setYesNoQuestions(data.yesno_data || []);
+        try {
+          localStorage.setItem(`hms_yesno_hospital_${hid}`, JSON.stringify(data.yesno_data || []));
+          localStorage.removeItem(`hms_draft_yesno_hospital_${hid}`);
+        } catch (e) {}
+        if (data.settings) {
+          if (data.settings.layoutMode) {
+            setLayoutMode(data.settings.layoutMode);
+            try { localStorage.setItem(`hms_layout_mode_hospital_${hid}`, data.settings.layoutMode); } catch (e) {}
+          }
+          if (data.settings.combinePages !== undefined) {
+            setCombinePages(data.settings.combinePages);
+            try { localStorage.setItem(`hms_combine_pages_hospital_${hid}`, String(data.settings.combinePages)); } catch (e) {}
+          }
+          if (data.settings.themeColor) setThemeColor(data.settings.themeColor);
+          if (data.settings.fontSize) setFontSize(data.settings.fontSize);
+          if (data.settings.showPageTitleLabels !== undefined) setShowPageTitleLabels(data.settings.showPageTitleLabels);
+          if (Array.isArray(data.settings.departments)) {
+            setDepartments(data.settings.departments);
+            try {
+              localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(data.settings.departments));
+              localStorage.removeItem(`hms_draft_departments_hospital_${hid}`);
+            } catch (e) {}
+          }
+        }
+      } else {
+        toast.error(errMsg || 'Unable to load form configuration from server.');
       }
     };
     tryFetchQuestions();
@@ -1193,14 +903,13 @@ export function AdminDashboard({
 
   const handlePrintFeedbackDetail = () => {
     if (!selectedResponse) return;
-    const uhid = selectedResponse.uhid || 'NO_UHID';
-    const officeUse = officeUseByResponse[uhid] || {};
-    printFeedbackDetail(selectedResponse, officeUse, brandingSettings.hospitalName || 'Apollo Healthcare Center');
+    const officeUse = resolveOfficeUseRecord(officeUseByResponse, selectedResponse);
+    printFeedbackDetail(selectedResponse, officeUse, brandingSettings.hospitalName || 'Healthcare Center');
   };
 
   const handlePrintFeedbackReport = () => {
     printFeedbackReport({
-      hospitalName: brandingSettings.hospitalName || 'Apollo Healthcare Center',
+      hospitalName: brandingSettings.hospitalName || 'Healthcare Center',
       responses,
       officeUseByResponse,
       departmentReportData,
@@ -1209,22 +918,84 @@ export function AdminDashboard({
     });
   };
 
+  /**
+   * Persists Office Use / CAPA review details to backend and updates local hospital-scoped state only after confirmation.
+   */
+  const persistOfficeUseRecord = async (targetResp: FeedbackResponse, nextData: OfficeUse): Promise<boolean> => {
+    const hid = getEffectiveHospitalId();
+    const respId = targetResp.id !== undefined && targetResp.id !== null ? String(targetResp.id).trim() : '';
+    const uhid = String(targetResp.uhid || '').trim();
+    const mapKey = respId || uhid;
+
+    const payload = {
+      hospital_id: hid,
+      submission_id: respId || 0,
+      response_id: respId || 0,
+      uhid,
+      patientName: targetResp.patientName || '',
+      review_comments: nextData.reviewOfComplaint,
+      reviewOfComplaint: nextData.reviewOfComplaint,
+      review_date: nextData.dateOfReview,
+      dateOfReview: nextData.dateOfReview,
+      corrective_action: nextData.correctiveAction,
+      correctiveAction: nextData.correctiveAction,
+      preventive_action: nextData.preventiveAction,
+      preventiveAction: nextData.preventiveAction,
+      incharge_name: nextData.inchargeName,
+      inchargeName: nextData.inchargeName,
+      status: 'Reviewed'
+    };
+
+    const result = await persistOfficeUseAction(payload);
+    if (result.status === 401) {
+      try { sessionStorage.removeItem('hms_admin_token'); } catch (e) {}
+      toast.error('Admin session expired. Please sign in again.');
+      onLogout?.();
+      return false;
+    }
+
+    if (!result.ok) {
+      toast.error(result.errorMessage || 'Unable to save office use details. Please try again.');
+      return false;
+    }
+
+    const savedSubId = result.data?.submission_id ? String(result.data.submission_id) : respId;
+
+    const finalKey = savedSubId || mapKey;
+    const isSameResponse = (r: { id?: string | number; uhid?: string }) => {
+      if (respId) return String(r.id || '').trim() === respId;
+      return Boolean(uhid && !r.id && r.uhid === uhid);
+    };
+
+    if (finalKey) {
+      setOfficeUseByResponse(prev => {
+        const updated = { ...prev, [finalKey]: nextData };
+        if (hid) {
+          try { localStorage.setItem(`hms_office_use_hospital_${hid}`, JSON.stringify(updated)); } catch (e) {}
+        }
+        return updated;
+      });
+    }
+
+    setResponses(prev => prev.map(r => (isSameResponse(r) ? { ...r, officeUse: nextData, isResolved: true } : r)));
+    setSelectedResponse(prev => (prev && isSameResponse(prev) ? { ...prev, officeUse: nextData, isResolved: true } : prev));
+
+    try {
+      const newSubs = JSON.parse(localStorage.getItem('hms_new_submissions') || '[]');
+      if (Array.isArray(newSubs) && newSubs.length > 0) {
+        const updatedSubs = newSubs.map((s: any) => (isSameResponse(s) ? { ...s, officeUse: nextData, isResolved: true } : s));
+        localStorage.setItem('hms_new_submissions', JSON.stringify(updatedSubs));
+      }
+    } catch (e) {}
+
+    return true;
+  };
+
   const handleSaveBranding = async () => {
     setIsSavingBranding(true);
     const hid = getEffectiveHospitalId();
-    try {
-      localStorage.setItem(`hms_branding_hospital_${hid}`, JSON.stringify(brandingSettings));
-      localStorage.setItem(`hms_has_custom_branding_hospital_${hid}`, 'true');
-    } catch (e) {}
 
     try {
-      const getApiUrl = (endpoint: string) => {
-        const p = window.location.pathname;
-        if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-        if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-        return `../api/backend/ajax/${endpoint}`;
-      };
-
       const formData = new FormData();
       formData.append('hospital_id', hid);
       formData.append('hospitalName', brandingSettings.hospitalName);
@@ -1235,37 +1006,29 @@ export function AdminDashboard({
         formData.append('logo', brandingSettings.logo);
       }
 
-      const endpoints = [
-        '/api/save-branding',
-        getApiUrl('save-branding.php'),
-        'api/save-branding.php'
-      ];
-
-      let saved = false;
-      for (const ep of endpoints) {
-        try {
-          const response = await fetch(ep, {
-            method: 'POST',
-            headers: { ...getAuthHeaders() },
-            credentials: 'include',
-            body: formData
-          });
-          if (response.ok) {
-            const data = await response.json().catch(() => null);
-            if (data && data.success) {
-              saved = true;
-              break;
-            }
-          }
-        } catch (e) {}
+      const result = await saveBrandingConfig(formData);
+      if (result.status === 401) {
+        try { sessionStorage.removeItem('hms_admin_token'); } catch (e) {}
+        toast.error('Admin session expired. Please sign in again.');
+        onLogout?.();
+        return;
       }
+
+      if (!result.ok) {
+        toast.error(result.errorMessage || 'Failed to save branding settings to server.');
+        return;
+      }
+
+      try {
+        localStorage.setItem(`hms_branding_hospital_${hid}`, JSON.stringify(brandingSettings));
+        localStorage.removeItem(`hms_has_custom_branding_hospital_${hid}`);
+      } catch (e) {}
 
       onBrandingUpdate(brandingSettings);
       toast.success('Changes saved successfully');
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      onBrandingUpdate(brandingSettings);
-      toast.success('Changes saved locally');
+      toast.error(e?.message || 'Failed to save branding settings to server.');
     } finally {
       setIsSavingBranding(false);
     }
@@ -1317,10 +1080,11 @@ export function AdminDashboard({
         const newIndex = items.findIndex((item) => item.id === over.id);
         const updated = arrayMove(items, oldIndex, newIndex);
         const hid = getEffectiveHospitalId();
-        try {
-          localStorage.setItem(`hms_questions_hospital_${hid}`, JSON.stringify(updated));
-          localStorage.setItem('hms_saved_questions', JSON.stringify(updated));
-        } catch (e) {}
+        if (hid) {
+          try {
+            localStorage.setItem(`hms_draft_questions_hospital_${hid}`, JSON.stringify(updated));
+          } catch (e) {}
+        }
         onQuestionsChange?.(updated);
         return updated;
       });
@@ -1332,43 +1096,7 @@ export function AdminDashboard({
   const handleSaveQuestions = async () => {
     setIsSavingQuestions(true);
     const hid = getEffectiveHospitalId();
-    // Persist immediately to hospital-specific localStorage
     try {
-      localStorage.setItem(`hms_questions_hospital_${hid}`, JSON.stringify(questions));
-      localStorage.setItem(`hms_yesno_hospital_${hid}`, JSON.stringify(yesNoQuestions));
-      localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(departments));
-      localStorage.setItem(`hms_combine_pages_hospital_${hid}`, String(combinePages));
-      localStorage.setItem(`hms_layout_mode_hospital_${hid}`, layoutMode);
-      localStorage.setItem(`hms_has_custom_config_hospital_${hid}`, 'true');
-
-      localStorage.setItem('hms_saved_questions', JSON.stringify(questions));
-      localStorage.setItem('hms_saved_yesno', JSON.stringify(yesNoQuestions));
-      localStorage.setItem('hms_saved_departments', JSON.stringify(departments));
-      localStorage.setItem('hms_combine_pages', String(combinePages));
-      localStorage.setItem('hms_layout_mode', layoutMode);
-      localStorage.setItem('hms_saved_settings', JSON.stringify({
-        layoutMode,
-        combinePages,
-        themeColor,
-        fontSize,
-        showPageTitleLabels,
-        departments
-      }));
-
-      onCombinePagesChange?.(combinePages);
-      onLayoutModeChange?.(layoutMode);
-      onDepartmentsChange?.(departments);
-      onQuestionsChange?.(questions);
-      onYesNoQuestionsChange?.(yesNoQuestions);
-    } catch (e) {}
-    try {
-      const getApiUrl = (endpoint: string) => {
-        const p = window.location.pathname;
-        if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-        if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-        return `/api/backend/ajax/${endpoint}`;
-      };
-
       const payload = { 
         hospital_id: hid,
         questions, 
@@ -1384,32 +1112,28 @@ export function AdminDashboard({
         }
       };
 
-      const endpoints = [
-        '/api/save-questions',
-        getApiUrl('save-questions.php'),
-        'api/save-questions.php'
-      ];
-
-      let data: any = null;
-      for (const ep of endpoints) {
-        try {
-          const response = await fetch(ep, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-            credentials: 'include',
-            body: JSON.stringify(payload)
-          });
-          if (response.ok) {
-            const j = await response.json().catch(() => null);
-            if (j && j.success) {
-              data = j;
-              break;
-            }
-          }
-        } catch (e) {}
+      const result = await saveQuestionsConfig(payload);
+      if (result.status === 401) {
+        try { sessionStorage.removeItem('hms_admin_token'); } catch (e) {}
+        toast.error('Admin session expired. Please sign in again.');
+        onLogout?.();
+        return;
       }
 
+      const data = result.ok ? result.data : null;
+      const lastErrorMsg = result.errorMessage;
+
       if (data && data.success) {
+        if (hid) {
+          try {
+            localStorage.setItem(`hms_combine_pages_hospital_${hid}`, String(combinePages));
+            localStorage.setItem(`hms_layout_mode_hospital_${hid}`, layoutMode);
+            localStorage.removeItem(`hms_has_custom_config_hospital_${hid}`);
+          } catch (e) {}
+        }
+        onCombinePagesChange?.(combinePages);
+        onLayoutModeChange?.(layoutMode);
+
         toast.success('Form configuration saved successfully!');
         
         const finalRatingQs = (Array.isArray(data.data) && data.data.length > 0)
@@ -1439,33 +1163,78 @@ export function AdminDashboard({
 
         setQuestions(finalRatingQs);
         onQuestionsChange?.(finalRatingQs);
-        try {
-          localStorage.setItem(`hms_questions_hospital_${hid}`, JSON.stringify(finalRatingQs));
-          localStorage.setItem('hms_saved_questions', JSON.stringify(finalRatingQs));
-        } catch (e) {}
+        if (hid) {
+          try {
+            localStorage.setItem(`hms_questions_hospital_${hid}`, JSON.stringify(finalRatingQs));
+            localStorage.removeItem(`hms_draft_questions_hospital_${hid}`);
+          } catch (e) {}
+        }
 
         setYesNoQuestions(finalYesNoQs);
         onYesNoQuestionsChange?.(finalYesNoQs);
-        try {
-          localStorage.setItem(`hms_yesno_hospital_${hid}`, JSON.stringify(finalYesNoQs));
-          localStorage.setItem('hms_saved_yesno', JSON.stringify(finalYesNoQs));
-        } catch (e) {}
+        if (hid) {
+          try {
+            localStorage.setItem(`hms_yesno_hospital_${hid}`, JSON.stringify(finalYesNoQs));
+            localStorage.removeItem(`hms_draft_yesno_hospital_${hid}`);
+          } catch (e) {}
+        }
 
         setDepartments(finalDepts);
         onDepartmentsChange?.(finalDepts);
-        try {
-          localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(finalDepts));
-          localStorage.setItem('hms_saved_departments', JSON.stringify(finalDepts));
-        } catch (e) {}
+        if (hid) {
+          try {
+            localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(finalDepts));
+            localStorage.removeItem(`hms_draft_departments_hospital_${hid}`);
+          } catch (e) {}
+        }
       } else {
-        toast.success('Form configuration saved locally');
+        toast.error(lastErrorMsg || 'Failed to save form configuration to database.');
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      toast.success('Form configuration saved locally');
+      toast.error(e?.message || 'Failed to save form configuration to database.');
     } finally {
       setIsSavingQuestions(false);
     }
+  };
+
+  const persistDepartmentMutation = async (
+    nextDepartments: string[],
+    successMsg: string,
+    failureMsg: string,
+    onConfirmed?: () => void
+  ) => {
+    const hid = getEffectiveHospitalId();
+    const payload = {
+      hospital_id: hid,
+      questions,
+      yesno_questions: yesNoQuestions,
+      departments: nextDepartments,
+      settings: { layoutMode, combinePages, themeColor, fontSize, showPageTitleLabels, departments: nextDepartments }
+    };
+    const result = await saveQuestionsConfig(payload);
+    if (result.status === 401) {
+      try { sessionStorage.removeItem('hms_admin_token'); } catch (e) {}
+      toast.error('Admin session expired. Please sign in again.');
+      onLogout?.();
+      return;
+    }
+
+    if (!result.ok) {
+      toast.error(result.errorMessage || failureMsg);
+      return;
+    }
+
+    setDepartments(nextDepartments);
+    onDepartmentsChange?.(nextDepartments);
+    onConfirmed?.();
+    if (hid) {
+      try {
+        localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(nextDepartments));
+        localStorage.removeItem(`hms_draft_departments_hospital_${hid}`);
+      } catch (e) {}
+    }
+    toast.success(successMsg);
   };
 
   
@@ -1480,20 +1249,86 @@ export function AdminDashboard({
   const m = String(todayObj.getMonth() + 1).padStart(2, '0');
   const y = String(todayObj.getFullYear());
   const todayStr = `${d}/${m}/${y}`;
+  const yesterdayObj = new Date(todayObj);
+  yesterdayObj.setDate(yesterdayObj.getDate() - 1);
+  const yesterdayStr = `${String(yesterdayObj.getDate()).padStart(2, '0')}/${String(yesterdayObj.getMonth() + 1).padStart(2, '0')}/${yesterdayObj.getFullYear()}`;
+  const currentMonth = todayObj.getMonth();
+  const currentYear = todayObj.getFullYear();
+  const prevMonthDate = new Date(currentYear, currentMonth - 1, 1);
+  const prevMonth = prevMonthDate.getMonth();
+  const prevMonthYear = prevMonthDate.getFullYear();
+  const oneDayMs = 24 * 60 * 60 * 1000;
+  const endOfTodayMs = new Date(currentYear, currentMonth, todayObj.getDate(), 23, 59, 59, 999).getTime();
+  const last7StartMs = endOfTodayMs - 7 * oneDayMs;
+  const prev7StartMs = endOfTodayMs - 14 * oneDayMs;
+
+  let yesterdayCount = 0;
+  let thisMonthCount = 0;
+  let prevMonthCount = 0;
+  let last7Total = 0;
+  let last7Recommend = 0;
+  let prev7Total = 0;
+  let prev7Recommend = 0;
 
   responses.forEach(r => {
-     if (getIsRecommended(r)) recommendCount++;
+     const isRec = getIsRecommended(r);
+     if (isRec) recommendCount++;
      let rVal = Math.round(r.overallRating || 0);
      if (rVal < 1 && (r.overallRating || 0) > 0) rVal = 1;
      if (rVal > 5) rVal = 5;
      ratingSum += (r.overallRating || 0);
      if (rVal >= 1 && rVal <= 5) (ratingCounts as any)[rVal]++;
      if (r.date === todayStr) todayCount++;
+     if (r.date === yesterdayStr) yesterdayCount++;
+
+     const rMs = parseDateToMs(r.created_at || r.submittedAt || r.date);
+     if (rMs > 0) {
+       const dt = new Date(rMs);
+       if (dt.getMonth() === currentMonth && dt.getFullYear() === currentYear) thisMonthCount++;
+       else if (dt.getMonth() === prevMonth && dt.getFullYear() === prevMonthYear) prevMonthCount++;
+
+       if (rMs > last7StartMs && rMs <= endOfTodayMs) {
+         last7Total++;
+         if (isRec) last7Recommend++;
+       } else if (rMs > prev7StartMs && rMs <= last7StartMs) {
+         prev7Total++;
+         if (isRec) prev7Recommend++;
+       }
+     }
   });
 
   const recommendRate = validTotal ? Math.round((recommendCount / validTotal) * 100) : 0;
   const averageRatingStr = validTotal ? (ratingSum / validTotal).toFixed(1) : "0.0";
   const averageRatingNum = parseFloat(averageRatingStr);
+
+  const monthTrend = (() => {
+    if (validTotal === 0) return { text: 'No response data yet', tone: 'text-gray-500' };
+    if (prevMonthCount === 0) return { text: `${thisMonthCount} this month`, tone: 'text-teal-700' };
+    const pct = Math.round(((thisMonthCount - prevMonthCount) / prevMonthCount) * 100);
+    if (pct > 0) return { text: `↑ ${pct}% vs last month`, tone: 'text-green-600' };
+    if (pct < 0) return { text: `↓ ${Math.abs(pct)}% vs last month`, tone: 'text-rose-600' };
+    return { text: '0% change vs last month', tone: 'text-gray-600' };
+  })();
+
+  const recommendTrend = (() => {
+    if (validTotal === 0) return { text: 'No recommendation data yet', tone: 'text-gray-500' };
+    if (prev7Total === 0 || last7Total === 0) return { text: `${recommendCount} of ${validTotal} recommended`, tone: 'text-teal-700' };
+    const currPct = Math.round((last7Recommend / last7Total) * 100);
+    const prevPct = Math.round((prev7Recommend / prev7Total) * 100);
+    const diff = currPct - prevPct;
+    if (diff > 0) return { text: `↑ ${diff}% vs prev 7 days`, tone: 'text-green-600' };
+    if (diff < 0) return { text: `↓ ${Math.abs(diff)}% vs prev 7 days`, tone: 'text-rose-600' };
+    return { text: '0% change vs prev 7 days', tone: 'text-gray-600' };
+  })();
+
+  const todayTrend = (() => {
+    if (validTotal === 0) return { text: 'No submissions yet', tone: 'text-gray-500' };
+    if (yesterdayCount === 0) return { text: `${yesterdayCount} recorded yesterday`, tone: 'text-gray-600' };
+    const pct = Math.round(((todayCount - yesterdayCount) / yesterdayCount) * 100);
+    if (pct > 0) return { text: `↑ ${pct}% vs yesterday`, tone: 'text-green-600' };
+    if (pct < 0) return { text: `↓ ${Math.abs(pct)}% vs yesterday`, tone: 'text-rose-600' };
+    return { text: 'Same as yesterday', tone: 'text-gray-600' };
+  })();
   const recentActivities = useMemo(() => {
     return [...responses].sort((a, b) => {
       const tA = parseDateToMs(a.created_at || a.date);
@@ -1998,7 +1833,8 @@ export function AdminDashboard({
     // Office Use filter
     if (filterOfficeUse !== 'all') {
       result = result.filter(res => {
-        const isResolved = !!(officeUseByResponse[res.uhid]?.reviewOfComplaint || officeUseByResponse[res.uhid]?.inchargeName);
+        const ou = resolveOfficeUseRecord(officeUseByResponse, res);
+        const isResolved = isOfficeUseResolvedRecord(ou);
         if (filterOfficeUse === 'resolved') return isResolved;
         if (filterOfficeUse === 'unresolved') return !isResolved;
         return true;
@@ -2168,7 +2004,7 @@ export function AdminDashboard({
       <AdminSidebar
         sidebarCollapsed={sidebarCollapsed}
         activeSection={activeSection}
-        setActiveSection={setActiveSection}
+        setActiveSection={(id) => setActiveSection(id as SidebarItem)}
         brandingSettings={brandingSettings}
         sidebarItems={sidebarItems}
         onClose={onClose}
@@ -2189,6 +2025,19 @@ export function AdminDashboard({
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto bg-gray-50 print-scroll-container">
           <div className="p-8 print-inner-padding">
+            {apiError && (
+              <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium flex items-center justify-between gap-4 no-print">
+                <span>{apiError}</span>
+                <button
+                  type="button"
+                  onClick={fetchResponses}
+                  disabled={isRefreshingResponses}
+                  className="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             {/* Overview Section */}
             {activeSection === 'overview' && (
               <div>
@@ -2218,7 +2067,7 @@ export function AdminDashboard({
                       </div>
                     </div>
                     
-                    <div className="mt-2 text-xs text-green-600 font-medium">↑ 8% this month</div>
+                    <div className={`mt-2 text-xs font-medium ${monthTrend.tone}`}>{monthTrend.text}</div>
                   </div>
 
                   {/* Recommend Rate */}
@@ -2232,7 +2081,7 @@ export function AdminDashboard({
                         <p className="text-3xl font-bold text-gray-900">{recommendRate}%</p>
                       </div>
                     </div>
-                    <div className="mt-2 text-xs text-green-600 font-medium">↑ 2% this week</div>
+                    <div className={`mt-2 text-xs font-medium ${recommendTrend.tone}`}>{recommendTrend.text}</div>
                   </div>
 
                   {/* Average Rating - Google Play Style */}
@@ -2242,10 +2091,15 @@ export function AdminDashboard({
                       <div className="flex flex-col items-center">
                         <div className="text-5xl font-bold text-gray-900">{averageRatingStr}</div>
                         <div className="flex items-center gap-0.5 mt-2">
-                          {[1, 2, 3, 4].map((i) => (
-                            <Star key={i} className="w-4 h-4 fill-teal-600 text-teal-600" />
-                          ))}
-                          <Star className="w-4 h-4 fill-teal-600 text-teal-600" style={{ clipPath: 'inset(0 50% 0 0)' }} />
+                          {[1, 2, 3, 4, 5].map((starIdx) => {
+                            if (averageRatingNum >= starIdx - 0.25) {
+                              return <Star key={starIdx} className="w-4 h-4 fill-teal-600 text-teal-600" />;
+                            }
+                            if (averageRatingNum >= starIdx - 0.75) {
+                              return <Star key={starIdx} className="w-4 h-4 fill-teal-600 text-teal-600" style={{ clipPath: 'inset(0 50% 0 0)' }} />;
+                            }
+                            return <Star key={starIdx} className="w-4 h-4 text-gray-300" />;
+                          })}
                         </div>
                         <div className="text-xs text-gray-500 mt-1">{validTotal} ratings</div>
                       </div>
@@ -2276,7 +2130,7 @@ export function AdminDashboard({
                         <p className="text-3xl font-bold text-gray-900">{todayCount}</p>
                       </div>
                     </div>
-                    <div className="mt-2 text-xs text-green-600 font-medium">↑ 12% vs yesterday</div>
+                    <div className={`mt-2 text-xs font-medium ${todayTrend.tone}`}>{todayTrend.text}</div>
                   </div>
                 </div>
 
@@ -2284,13 +2138,22 @@ export function AdminDashboard({
                 <div className="bg-white rounded-2xl shadow-md p-6">
                   <h3 className="text-xl font-bold text-gray-900 mb-4">Recent Activity</h3>
                   <div className="space-y-4 pt-2">
-  {recentActivities.map((act: any, i: number) => (
-      <div key={i} className="flex justify-between items-center p-3 hover:bg-gray-50 rounded-lg transition-colors border border-gray-100 shadow-sm">
-         <span className="font-medium text-gray-800">{act.patientName || 'Anonymous'}</span>
-         <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded-full">{act.date}</span>
-      </div>
-  ))}
-  {recentActivities.length === 0 && <p className="text-gray-500 text-sm text-center py-4">No recent activity found.</p>}
+  {isLoadingResponses ? (
+    <div className="flex items-center justify-center gap-2 py-6 text-sm text-gray-500">
+      <RefreshCw className="w-4 h-4 animate-spin text-teal-600" />
+      <span>Loading feedback responses...</span>
+    </div>
+  ) : (
+    <>
+      {recentActivities.map((act: any, i: number) => (
+          <div key={i} className="flex justify-between items-center p-3 hover:bg-gray-50 rounded-lg transition-colors border border-gray-100 shadow-sm">
+             <span className="font-medium text-gray-800">{act.patientName || 'Anonymous'}</span>
+             <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded-full">{act.date}</span>
+          </div>
+      ))}
+      {recentActivities.length === 0 && <p className="text-gray-500 text-sm text-center py-4">No recent activity found.</p>}
+    </>
+  )}
 </div>
                 </div>
               </div>
@@ -2489,45 +2352,13 @@ export function AdminDashboard({
                         <button
                           onClick={async () => {
                             const trimmed = newDepartment.trim();
-                            if (trimmed && !departments.includes(trimmed)) {
-                              const updated = [...departments, trimmed];
-                              setDepartments(updated);
-                              onDepartmentsChange?.(updated);
-                              setNewDepartment('');
-                              localStorage.setItem('hms_saved_departments', JSON.stringify(updated));
-                              toast.success('Department added');
-                              
-                              // Immediately persist to backend for active hospital
-                              try {
-                                const hid = getEffectiveHospitalId();
-                                localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(updated));
-                                const getApiUrl = (endpoint: string) => {
-                                  const p = window.location.pathname;
-                                  if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-                                  if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-                                  return `/api/backend/ajax/${endpoint}`;
-                                };
-                                const payload = {
-                                  hospital_id: hid,
-                                  questions,
-                                  yesno_questions: yesNoQuestions,
-                                  departments: updated,
-                                  settings: { layoutMode, combinePages, themeColor, fontSize, showPageTitleLabels, departments: updated }
-                                };
-                                const endpoints = ['/api/save-questions', getApiUrl('save-questions.php')];
-                                for (const ep of endpoints) {
-                                  try {
-                                    const res = await fetch(ep, {
-                                      method: 'POST',
-                                      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-                                      credentials: 'include',
-                                      body: JSON.stringify(payload)
-                                    });
-                                    if (res.ok) break;
-                                  } catch (e) {}
-                                }
-                              } catch (e) {}
-                            }
+                            if (!trimmed || departments.includes(trimmed)) return;
+                            await persistDepartmentMutation(
+                              [...departments, trimmed],
+                              'Department added',
+                              'Unable to add department. Please try again.',
+                              () => setNewDepartment('')
+                            );
                           }}
                           className="px-6 py-3 bg-teal-600 text-white font-semibold rounded-lg hover:bg-teal-700 transition-colors"
                         >
@@ -2541,42 +2372,11 @@ export function AdminDashboard({
                             <span className="font-medium text-gray-800">{dept}</span>
                             <button
                               onClick={async () => {
-                                const updated = departments.filter((_, i) => i !== index);
-                                setDepartments(updated);
-                                onDepartmentsChange?.(updated);
-                                localStorage.setItem('hms_saved_departments', JSON.stringify(updated));
-                                toast.success('Department removed');
-
-                                // Immediately persist removal to backend for active hospital
-                                try {
-                                  const hid = getEffectiveHospitalId();
-                                  localStorage.setItem(`hms_departments_hospital_${hid}`, JSON.stringify(updated));
-                                  const getApiUrl = (endpoint: string) => {
-                                    const p = window.location.pathname;
-                                    if (p.includes('api/backend/admin')) return `../ajax/${endpoint}`;
-                                    if (p.includes('api/frontend')) return `../backend/ajax/${endpoint}`;
-                                    return `/api/backend/ajax/${endpoint}`;
-                                  };
-                                  const payload = {
-                                    hospital_id: hid,
-                                    questions,
-                                    yesno_questions: yesNoQuestions,
-                                    departments: updated,
-                                    settings: { layoutMode, combinePages, themeColor, fontSize, showPageTitleLabels, departments: updated }
-                                  };
-                                  const endpoints = ['/api/save-questions', getApiUrl('save-questions.php')];
-                                  for (const ep of endpoints) {
-                                    try {
-                                      const res = await fetch(ep, {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-                                        credentials: 'include',
-                                        body: JSON.stringify(payload)
-                                      });
-                                      if (res.ok) break;
-                                    } catch (e) {}
-                                  }
-                                } catch (e) {}
+                                await persistDepartmentMutation(
+                                  departments.filter((_, i) => i !== index),
+                                  'Department removed',
+                                  'Unable to remove department. Please try again.'
+                                );
                               }}
                               className="text-red-500 hover:text-red-700 transition-colors"
                             >
@@ -2614,7 +2414,10 @@ export function AdminDashboard({
                             <button
                               onClick={() => {
                                 setLayoutMode('2-column');
-                                localStorage.setItem('hms_layout_mode', '2-column');
+                                const hid = getEffectiveHospitalId();
+                                if (hid) {
+                                  try { localStorage.setItem(`hms_layout_mode_hospital_${hid}`, '2-column'); } catch (e) {}
+                                }
                                 onLayoutModeChange?.('2-column');
                                 toast.success('Layout set to 2 Columns');
                               }}
@@ -2631,7 +2434,10 @@ export function AdminDashboard({
                             <button
                               onClick={() => {
                                 setLayoutMode('1-column');
-                                localStorage.setItem('hms_layout_mode', '1-column');
+                                const hid = getEffectiveHospitalId();
+                                if (hid) {
+                                  try { localStorage.setItem(`hms_layout_mode_hospital_${hid}`, '1-column'); } catch (e) {}
+                                }
                                 onLayoutModeChange?.('1-column');
                                 toast.success('Layout set to 1 Column');
                               }}
@@ -2772,7 +2578,10 @@ export function AdminDashboard({
                               onChange={(e) => {
                                 const val = e.target.checked;
                                 setCombinePages(val);
-                                localStorage.setItem('hms_combine_pages', String(val));
+                                const hid = getEffectiveHospitalId();
+                                if (hid) {
+                                  try { localStorage.setItem(`hms_combine_pages_hospital_${hid}`, String(val)); } catch (e) {}
+                                }
                                 onCombinePagesChange?.(val);
                                 toast.success(val ? 'Service Feedback and Questionary pages combined' : 'Service Feedback and Questionary pages separated');
                               }}
@@ -3106,7 +2915,14 @@ export function AdminDashboard({
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredAndSortedResponses.length === 0 ? (
+                        {isLoadingResponses ? (
+                          <tr>
+                            <td colSpan={8} className="text-center py-12 text-gray-500">
+                              <RefreshCw className="w-7 h-7 text-teal-600 animate-spin mx-auto mb-2" />
+                              <p className="font-semibold text-gray-700">Loading feedback responses...</p>
+                            </td>
+                          </tr>
+                        ) : filteredAndSortedResponses.length === 0 ? (
                           <tr>
                             <td colSpan={8} className="text-center py-12 text-gray-500">
                               <Filter className="w-8 h-8 text-gray-300 mx-auto mb-2" />
@@ -3124,8 +2940,8 @@ export function AdminDashboard({
                         ) : filteredAndSortedResponses.map((response, idx) => {
                           const safeUhid = response.uhid || ('UHID_' + idx);
                           const safeId = response.id ? ('sub_' + response.id) : (safeUhid + '_' + idx);
-                          const rowOu = officeUseByResponse[safeUhid] || officeUseByResponse[String(response.id)] || response.officeUse || {};
-                          const officeUseFilled = !!(rowOu.reviewOfComplaint || rowOu.inchargeName || rowOu.correctiveAction || rowOu.dateOfReview || (rowOu.status && rowOu.status !== 'Pending'));
+                          const rowOu = resolveOfficeUseRecord(officeUseByResponse, response);
+                          const officeUseFilled = isOfficeUseResolvedRecord(rowOu);
                           const ratingNum = Math.round(Number(response.overallRating || 5) * 10) / 10;
                           const isRec = getIsRecommended(response);
 
@@ -3268,10 +3084,7 @@ export function AdminDashboard({
                 {/* Executive Problem Resolution & Performance Summary */}
                 {(() => {
                   const isItemResolved = (r: FeedbackResponse) => {
-                    const u = r.uhid || '';
-                    const i = String(r.id || '');
-                    const o = officeUseByResponse[u] || officeUseByResponse[i] || r.officeUse || {};
-                    return !!(o.reviewOfComplaint || o.inchargeName || o.correctiveAction || o.dateOfReview || (o.status && o.status !== 'Pending'));
+                    return isOfficeUseResolvedRecord(resolveOfficeUseRecord(officeUseByResponse, r));
                   };
                   const totalEvaluated = responses.length;
                   const resolvedCount = responses.filter(r => isItemResolved(r)).length;
@@ -3404,10 +3217,7 @@ export function AdminDashboard({
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Resolved ({responses.filter(r => {
-                            const u = r.uhid || '';
-                            const i = String(r.id || '');
-                            const o = officeUseByResponse[u] || officeUseByResponse[i] || r.officeUse || {};
-                            return !!(o.reviewOfComplaint || o.inchargeName || o.correctiveAction || o.dateOfReview || (o.status && o.status !== 'Pending'));
+                            return isOfficeUseResolvedRecord(resolveOfficeUseRecord(officeUseByResponse, r));
                           }).length})
                         </button>
                         <button
@@ -3416,10 +3226,7 @@ export function AdminDashboard({
                         >
                           <HelpCircle className="w-3.5 h-3.5" />
                           Unresolved ({responses.filter(r => {
-                            const u = r.uhid || '';
-                            const i = String(r.id || '');
-                            const o = officeUseByResponse[u] || officeUseByResponse[i] || r.officeUse || {};
-                            return !o.reviewOfComplaint && !o.inchargeName && !o.correctiveAction && (!o.status || o.status === 'Pending');
+                            return !isOfficeUseResolvedRecord(resolveOfficeUseRecord(officeUseByResponse, r));
                           }).length})
                         </button>
                       </div>
@@ -3493,10 +3300,7 @@ export function AdminDashboard({
                     <div className="p-6">
                       {(() => {
                         const filteredProblems = responses.filter(r => {
-                          const u = r.uhid || '';
-                          const i = String(r.id || '');
-                          const o = officeUseByResponse[u] || officeUseByResponse[i] || r.officeUse || {};
-                          const isResolved = !!(o.reviewOfComplaint || o.inchargeName || o.correctiveAction || o.dateOfReview || (o.status && o.status !== 'Pending'));
+                          const isResolved = isOfficeUseResolvedRecord(resolveOfficeUseRecord(officeUseByResponse, r));
                           if (reportViewTab === 'resolved') return isResolved;
                           return !isResolved;
                         }).filter(r => {
@@ -3506,9 +3310,7 @@ export function AdminDashboard({
                         }).filter(r => {
                           if (!reportSearch) return true;
                           const q = reportSearch.toLowerCase();
-                          const u = r.uhid || '';
-                          const i = String(r.id || '');
-                          const o = officeUseByResponse[u] || officeUseByResponse[i] || r.officeUse || {};
+                          const o = resolveOfficeUseRecord(officeUseByResponse, r);
                           return (r.uhid || '').toLowerCase().includes(q) ||
                                  (r.patientName || '').toLowerCase().includes(q) ||
                                  (o.reviewOfComplaint || '').toLowerCase().includes(q) ||
@@ -3529,10 +3331,8 @@ export function AdminDashboard({
                         return (
                           <div className="space-y-4">
                             {filteredProblems.map((p, idx) => {
-                              const u = p.uhid || '';
-                              const i = String(p.id || '');
-                              const ou = officeUseByResponse[u] || officeUseByResponse[i] || p.officeUse || {};
-                              const isResolved = !!(ou.reviewOfComplaint || ou.inchargeName || ou.correctiveAction || ou.dateOfReview || (ou.status && ou.status !== 'Pending'));
+                              const ou = resolveOfficeUseRecord(officeUseByResponse, p);
+                              const isResolved = isOfficeUseResolvedRecord(ou);
 
                               return (
                                 <div key={idx} className="border border-gray-200 rounded-xl p-5 bg-gray-50/50 hover:bg-white hover:shadow-md transition-all space-y-4">
@@ -3563,7 +3363,7 @@ export function AdminDashboard({
                                       )}
                                       <button
                                         onClick={() => {
-                                          const existingOu = officeUseByResponse[p.uhid] || officeUseByResponse[p.id] || p.officeUse || { reviewOfComplaint: '', dateOfReview: '', correctiveAction: '', preventiveAction: '', inchargeName: '' };
+                                          const existingOu = resolveOfficeUseRecord(officeUseByResponse, p);
                                           setOfficeUseModalData({
                                             reviewOfComplaint: existingOu.reviewOfComplaint || '',
                                             dateOfReview: existingOu.dateOfReview ? String(existingOu.dateOfReview).slice(0, 10) : new Date().toISOString().slice(0, 10),
@@ -4226,13 +4026,20 @@ export function AdminDashboard({
               {/* What Made You to Choose Hospital */}
               <div>
                 <h4 className="font-bold text-gray-900 mb-3">
-                  What Made You to Choose {brandingSettings.hospitalName || 'Apollo Healthcare Center'} ?
+                  What Made You to Choose {brandingSettings.hospitalName || 'Healthcare Center'} ?
                 </h4>
                 <div className="flex flex-wrap gap-2">
                   {(() => {
-                    const choices = (selectedResponse.whyChooseUs && selectedResponse.whyChooseUs.length > 0)
-                      ? selectedResponse.whyChooseUs
-                      : ['Hospital Reputation', 'Doctor Recommendation', 'Friends / Relatives'];
+                    const choices = Array.isArray(selectedResponse.whyChooseUs)
+                      ? selectedResponse.whyChooseUs.filter(Boolean)
+                      : [];
+                    if (choices.length === 0) {
+                      return (
+                        <span className="text-xs text-gray-500 italic">
+                          Not specified
+                        </span>
+                      );
+                    }
                     return choices.map((choice, index) => (
                       <span
                         key={index}
@@ -4250,7 +4057,7 @@ export function AdminDashboard({
                 <h4 className="font-bold text-gray-900 mb-3">Service Ratings</h4>
                 <div className="grid grid-cols-2 gap-3">
                   {(() => {
-                    const list = [];
+                    const list: Array<{ label: string; rating: any }> = [];
                     if (selectedResponse.rawRatings && selectedResponse.rawRatings.length > 0) {
                       selectedResponse.rawRatings.forEach((r) => {
                         list.push({
@@ -4288,7 +4095,7 @@ export function AdminDashboard({
                 <h4 className="font-bold text-gray-900 mb-3">Yes/No Questions</h4>
                 <div className="space-y-2">
                   {(() => {
-                    const list = [];
+                    const list: Array<{ label: string; answer: string; remarks?: any }> = [];
                     if (selectedResponse.rawYesNo && selectedResponse.rawYesNo.length > 0) {
                       selectedResponse.rawYesNo.forEach((yn) => {
                         const ansStr = String(yn.answer).toLowerCase();
@@ -4300,7 +4107,7 @@ export function AdminDashboard({
                         });
                       });
                     } else if (selectedResponse.yesNoAnswers && Object.keys(selectedResponse.yesNoAnswers).length > 0) {
-                      const questionLabels = {
+                      const questionLabels: Record<string, string> = {
                         cleanlinessIssue: 'Cleanliness of the hospital environment (Toilets / Other areas)',
                         costExplained: 'Were you informed about the estimated cost of treatment at admission counter?',
                         wouldRecommend: 'Would you refer to your family / friends?'
@@ -4396,30 +4203,22 @@ export function AdminDashboard({
 
               {/* Office Use Only Section */}
               {(() => {
-                const key = selectedResponse.uhid || String(selectedResponse.id || '');
-                const savedLocal = (() => {
-                  try {
-                    const s = localStorage.getItem('hms_saved_office_use');
-                    if (s) {
-                      const p = JSON.parse(s);
-                      return p[key] || (selectedResponse.uhid && p[selectedResponse.uhid]) || (selectedResponse.id && p[String(selectedResponse.id)]);
-                    }
-                  } catch (e) {}
-                  return null;
-                })();
-
-                const ou = officeUseByResponse[key] ||
-                  (selectedResponse.uhid && officeUseByResponse[selectedResponse.uhid]) ||
-                  (selectedResponse.id && officeUseByResponse[String(selectedResponse.id)]) ||
-                  savedLocal ||
-                  selectedResponse.officeUse ||
-                  { reviewOfComplaint: '', dateOfReview: '', correctiveAction: '', preventiveAction: '', inchargeName: '' };
+                const key = selectedResponse.id !== undefined && selectedResponse.id !== null && String(selectedResponse.id).trim() !== ''
+                  ? String(selectedResponse.id).trim()
+                  : String(selectedResponse.uhid || '');
+                const ou = {
+                  reviewOfComplaint: '',
+                  dateOfReview: '',
+                  correctiveAction: '',
+                  preventiveAction: '',
+                  inchargeName: '',
+                  ...resolveOfficeUseRecord(officeUseByResponse, selectedResponse)
+                };
                 const setOu = (next: OfficeUse) => {
+                  if (!key) return;
                   setOfficeUseByResponse(prev => ({
                     ...prev,
-                    [key]: next,
-                    ...(selectedResponse.uhid ? { [selectedResponse.uhid]: next } : {}),
-                    ...(selectedResponse.id ? { [String(selectedResponse.id)]: next } : {})
+                    [key]: next
                   }));
                 };
                 const formatDate = (d: any) => {
@@ -4514,106 +4313,10 @@ export function AdminDashboard({
                               inchargeName: ou.inchargeName || '',
                               status: 'Reviewed'
                             };
-                            setOuSaved(true);
-
-                            // 1. Update officeUseByResponse state and localStorage
-                            setOfficeUseByResponse(prev => {
-                              const updated = {
-                                ...prev,
-                                [key]: nextData,
-                                ...(selectedResponse.uhid ? { [selectedResponse.uhid]: nextData } : {}),
-                                ...(selectedResponse.id ? { [String(selectedResponse.id)]: nextData } : {})
-                              };
-                              try { localStorage.setItem('hms_saved_office_use', JSON.stringify(updated)); } catch (e) {}
-                              return updated;
-                            });
-
-                            // 2. Update responses list
-                            setResponses(prev => prev.map(r => {
-                              const isMatch = (selectedResponse.uhid && r.uhid === selectedResponse.uhid) ||
-                                              (selectedResponse.id && String(r.id) === String(selectedResponse.id)) ||
-                                              (r.uhid === key);
-                              if (isMatch) {
-                                return { ...r, officeUse: nextData, isResolved: true };
-                              }
-                              return r;
-                            }));
-
-                            // 3. Update selectedResponse
-                            setSelectedResponse(prev => prev ? { ...prev, officeUse: nextData, isResolved: true } : null);
-
-                            // 4. Update hms_new_submissions in localStorage
-                            try {
-                              const newSubs = JSON.parse(localStorage.getItem('hms_new_submissions') || '[]');
-                              if (Array.isArray(newSubs) && newSubs.length > 0) {
-                                const updatedSubs = newSubs.map((s: any) => {
-                                  const isMatch = (selectedResponse.uhid && s.uhid === selectedResponse.uhid) ||
-                                                  (selectedResponse.id && String(s.id) === String(selectedResponse.id)) ||
-                                                  (s.uhid === key);
-                                  if (isMatch) {
-                                    return { ...s, officeUse: nextData, isResolved: true };
-                                  }
-                                  return s;
-                                });
-                                localStorage.setItem('hms_new_submissions', JSON.stringify(updatedSubs));
-                              }
-                            } catch (e) {}
-
-                            toast.success('Information saved successfully! Office Use details updated and marked as Resolved ✓');
-
-                            // 5. Send API updates to Node and PHP endpoints
-                            try {
-                              const payload = {
-                                hospital_id: getEffectiveHospitalId(),
-                                submission_id: selectedResponse.id || 0,
-                                response_id: selectedResponse.id || 0,
-                                uhid: selectedResponse.uhid || key,
-                                patientName: selectedResponse.patientName || '',
-                                review_comments: nextData.reviewOfComplaint,
-                                reviewOfComplaint: nextData.reviewOfComplaint,
-                                review_date: nextData.dateOfReview,
-                                dateOfReview: nextData.dateOfReview,
-                                corrective_action: nextData.correctiveAction,
-                                correctiveAction: nextData.correctiveAction,
-                                preventive_action: nextData.preventiveAction,
-                                preventiveAction: nextData.preventiveAction,
-                                incharge_name: nextData.inchargeName,
-                                inchargeName: nextData.inchargeName,
-                                status: 'Reviewed'
-                              };
-
-                              const endpoints = [
-                                '/api/save-office-use',
-                                'api/save-office-use',
-                                getApiUrl('save-office-use.php'),
-                                'save-office-use.php'
-                              ];
-
-                              for (const ep of endpoints) {
-                                try {
-                                  await fetch(ep, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-                                    credentials: 'include',
-                                    body: JSON.stringify(payload)
-                                  });
-                                } catch (e) {}
-                              }
-
-                              try {
-                                const fd = new FormData();
-                                fd.append('response_id', String(selectedResponse.id || 0));
-                                fd.append('submission_id', String(selectedResponse.id || 0));
-                                fd.append('uhid', selectedResponse.uhid || key);
-                                fd.append('review_comments', nextData.reviewOfComplaint);
-                                fd.append('review_date', nextData.dateOfReview);
-                                fd.append('corrective_action', nextData.correctiveAction);
-                                fd.append('preventive_action', nextData.preventiveAction);
-                                fd.append('incharge_name', nextData.inchargeName);
-                                await fetch(getApiUrl('save-office-use.php'), { method: 'POST', headers: { ...getAuthHeaders() }, body: fd, credentials: 'include' });
-                              } catch (e) {}
-                            } catch (err) {
-                              console.error('Save office use error:', err);
+                            const ok = await persistOfficeUseRecord(selectedResponse, nextData);
+                            if (ok) {
+                              setOuSaved(true);
+                              toast.success('Information saved successfully! Office Use details updated and marked as Resolved ✓');
                             }
                           }}
                           style={{ background: '#0f766e', color: '#fff', padding: '10px 24px', borderRadius: '8px', fontWeight: 600, fontSize: '13px', border: 'none', cursor: 'pointer' }}
@@ -4631,266 +4334,35 @@ export function AdminDashboard({
       )}
 
       {/* Office Use Modal (Global - Accessible from both Feedback Responses and Feedback Report) */}
-      {officeUseModalResponse && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.65)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: '16px',
-          }}
-          onClick={(e) => { if (e.target === e.currentTarget) setOfficeUseModalResponse(null); }}
-        >
-          <div
-            style={{
-              background: '#fff',
-              borderRadius: '16px',
-              maxWidth: '560px',
-              width: '100%',
-              boxShadow: '0 20px 60px rgba(0,0,0,0.2)',
-              overflow: 'hidden',
-            }}
-          >
-            {/* Header */}
-            <div
-              style={{
-                padding: '16px 20px',
-                borderBottom: '1px solid #f1f5f9',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-red-100 flex items-center justify-center text-red-600">
-                  <Lock className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-gray-900 text-base">For Office Use Only</h3>
-                  <p className="text-sm text-gray-500 mt-0.5">{officeUseModalResponse.patientName} — {officeUseModalResponse.uhid}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setOfficeUseModalResponse(null)}
-                className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Form Body */}
-            <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider mb-1">
-                  Review of the Complaint
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Describe the complaint / feedback review..."
-                  value={officeUseModalData.reviewOfComplaint}
-                  onChange={(e) => setOfficeUseModalData({ ...officeUseModalData, reviewOfComplaint: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 resize-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider mb-1">
-                  Date of Review
-                </label>
-                <input
-                  type="date"
-                  value={officeUseModalData.dateOfReview}
-                  onChange={(e) => setOfficeUseModalData({ ...officeUseModalData, dateOfReview: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider mb-1">
-                  Corrective Action
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Immediate action taken to resolve the issue..."
-                  value={officeUseModalData.correctiveAction}
-                  onChange={(e) => setOfficeUseModalData({ ...officeUseModalData, correctiveAction: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 resize-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider mb-1">
-                  Preventive Action
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Steps to prevent recurrence..."
-                  value={officeUseModalData.preventiveAction}
-                  onChange={(e) => setOfficeUseModalData({ ...officeUseModalData, preventiveAction: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500 resize-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider mb-1">
-                  Incharge Name / பொறுப்பாளர் பெயர்
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Dr. Ramesh Kumar / Quality Manager"
-                  value={officeUseModalData.inchargeName}
-                  onChange={(e) => setOfficeUseModalData({ ...officeUseModalData, inchargeName: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
-              </div>
-            </div>
-
-            {/* Footer Actions */}
-            <div
-              style={{
-                padding: '12px 20px',
-                background: '#f8fafc',
-                borderTop: '1px solid #f1f5f9',
-                display: 'flex',
-                justifyContent: 'flex-end',
-                gap: '8px',
-              }}
-            >
-              <button
-                onClick={() => setOfficeUseModalResponse(null)}
-                className="px-4 py-2 rounded-lg text-gray-600 text-sm font-semibold hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={async () => {
-                  if (!officeUseModalResponse) return;
-                  const uhid = officeUseModalResponse.uhid || '';
-                  const respId = officeUseModalResponse.id || '';
-                  const nextData = {
-                    reviewOfComplaint: officeUseModalData.reviewOfComplaint || '',
-                    dateOfReview: officeUseModalData.dateOfReview || new Date().toISOString().slice(0, 10),
-                    correctiveAction: officeUseModalData.correctiveAction || '',
-                    preventiveAction: officeUseModalData.preventiveAction || '',
-                    inchargeName: officeUseModalData.inchargeName || '',
-                    status: 'Reviewed'
-                  };
-                  
-                  // 1. Update officeUseByResponse and localStorage
-                  setOfficeUseByResponse(prev => {
-                    const updated = {
-                      ...prev,
-                      ...(uhid ? { [uhid]: nextData } : {}),
-                      ...(respId ? { [String(respId)]: nextData } : {})
-                    };
-                    try { localStorage.setItem('hms_saved_office_use', JSON.stringify(updated)); } catch (e) {}
-                    return updated;
-                  });
-
-                  // 2. Update responses list
-                  setResponses(prev => prev.map(r => {
-                    const isMatch = (uhid && r.uhid === uhid) || (respId && String(r.id) === String(respId));
-                    if (isMatch) {
-                      return { ...r, officeUse: nextData, isResolved: true };
-                    }
-                    return r;
-                  }));
-
-                  // 3. Update selectedResponse if open
-                  setSelectedResponse(prev => {
-                    if (prev && ((uhid && prev.uhid === uhid) || (respId && String(prev.id) === String(respId)))) {
-                      return { ...prev, officeUse: nextData, isResolved: true };
-                    }
-                    return prev;
-                  });
-
-                  // 4. Update hms_new_submissions in localStorage
-                  try {
-                    const newSubs = JSON.parse(localStorage.getItem('hms_new_submissions') || '[]');
-                    if (Array.isArray(newSubs) && newSubs.length > 0) {
-                      const updatedSubs = newSubs.map((s: any) => {
-                        const isMatch = (uhid && s.uhid === uhid) || (respId && String(s.id) === String(respId));
-                        if (isMatch) {
-                          return { ...s, officeUse: nextData, isResolved: true };
-                        }
-                        return s;
-                      });
-                      localStorage.setItem('hms_new_submissions', JSON.stringify(updatedSubs));
-                    }
-                  } catch (e) {}
-
-                  setOfficeUseModalResponse(null);
-                  toast.success('Office Use record saved! Marked as Resolved ✓');
-
-                  // 5. Send API updates to Node and PHP endpoints
-                  try {
-                    const payload = {
-                      hospital_id: getEffectiveHospitalId(),
-                      submission_id: respId || 0,
-                      response_id: respId || 0,
-                      uhid: uhid,
-                      patientName: officeUseModalResponse.patientName || '',
-                      review_comments: nextData.reviewOfComplaint,
-                      reviewOfComplaint: nextData.reviewOfComplaint,
-                      review_date: nextData.dateOfReview,
-                      dateOfReview: nextData.dateOfReview,
-                      corrective_action: nextData.correctiveAction,
-                      correctiveAction: nextData.correctiveAction,
-                      preventive_action: nextData.preventiveAction,
-                      preventiveAction: nextData.preventiveAction,
-                      incharge_name: nextData.inchargeName,
-                      inchargeName: nextData.inchargeName,
-                      status: 'Reviewed'
-                    };
-
-                    const endpoints = [
-                      '/api/save-office-use',
-                      'api/save-office-use',
-                      getApiUrl('save-office-use.php'),
-                      'save-office-use.php'
-                    ];
-
-                    for (const ep of endpoints) {
-                      try {
-                        await fetch(ep, {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
-                          credentials: 'include',
-                          body: JSON.stringify(payload)
-                        });
-                      } catch (e) {}
-                    }
-
-                    try {
-                      const fd = new FormData();
-                      fd.append('response_id', String(respId || 0));
-                      fd.append('submission_id', String(respId || 0));
-                      fd.append('uhid', uhid);
-                      fd.append('review_comments', nextData.reviewOfComplaint);
-                      fd.append('review_date', nextData.dateOfReview);
-                      fd.append('corrective_action', nextData.correctiveAction);
-                      fd.append('preventive_action', nextData.preventiveAction);
-                      fd.append('incharge_name', nextData.inchargeName);
-                      await fetch(getApiUrl('save-office-use.php'), { method: 'POST', headers: { ...getAuthHeaders() }, body: fd, credentials: 'include' });
-                    } catch (e) {}
-                  } catch (err) {
-                    console.error('Save office use error:', err);
-                  }
-                }}
-                style={{ background: '#0D9488' }}
-                className="px-6 py-2 rounded-lg text-white text-sm font-semibold hover:opacity-90 transition-opacity cursor-pointer flex items-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Save & Mark Resolved</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <OfficeUseModal
+        isOpen={Boolean(officeUseModalResponse)}
+        onClose={() => setOfficeUseModalResponse(null)}
+        data={officeUseModalData}
+        setData={setOfficeUseModalData}
+        isSaving={isSavingOfficeUse}
+        response={officeUseModalResponse}
+        onSave={async () => {
+          if (!officeUseModalResponse) return;
+          setIsSavingOfficeUse(true);
+          try {
+            const nextData = {
+              reviewOfComplaint: officeUseModalData.reviewOfComplaint || '',
+              dateOfReview: officeUseModalData.dateOfReview || new Date().toISOString().slice(0, 10),
+              correctiveAction: officeUseModalData.correctiveAction || '',
+              preventiveAction: officeUseModalData.preventiveAction || '',
+              inchargeName: officeUseModalData.inchargeName || '',
+              status: 'Reviewed'
+            };
+            const ok = await persistOfficeUseRecord(officeUseModalResponse, nextData);
+            if (ok) {
+              setOfficeUseModalResponse(null);
+              toast.success('Office Use record saved! Marked as Resolved ✓');
+            }
+          } finally {
+            setIsSavingOfficeUse(false);
+          }
+        }}
+      />
 
       {/* Edit Question Modal */}
       {editingQuestion && (

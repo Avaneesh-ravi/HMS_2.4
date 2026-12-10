@@ -1,89 +1,27 @@
 import { query, getPool } from './_lib/db.js';
-import { isSuperAdminRole, requireAdminAuth } from './_lib/auth.js';
-
-function parseMultipart(buffer, boundary) {
-  const result = {};
-  const str = buffer.toString('binary');
-  const parts = str.split('--' + boundary);
-
-  for (const part of parts) {
-    if (part.includes('Content-Disposition: form-data;')) {
-      const match = part.match(/name="([^"]+)"/);
-      if (match) {
-        const name = match[1];
-        const headerEnd = part.indexOf('\r\n\r\n');
-        if (headerEnd !== -1) {
-          let value = part.substring(headerEnd + 4);
-          if (value.endsWith('\r\n')) {
-            value = value.substring(0, value.length - 2);
-          }
-          result[name] = Buffer.from(value, 'binary').toString('utf-8').trim();
-        }
-      }
-    }
-  }
-  return result;
-}
+import { applyCorsHeaders, isSuperAdminRole, requireAdminAuth } from './_lib/auth.js';
+import { parseRequestBody, resolveHospitalIdFromDb } from './_lib/request.js';
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', req.headers?.origin || '*');
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  const cors = applyCorsHeaders(req, res, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Authorization',
+    allowCredentials: true
+  });
 
   if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+    return res.status(cors.origin && !cors.trusted ? 403 : 200).end();
   }
 
   if (req.method !== 'POST') {
-    return res.status(200).json({ success: false, message: 'Only POST supported' });
+    return res.status(405).json({ success: false, message: 'Method Not Allowed' });
   }
 
   const authUser = requireAdminAuth(req, res);
   if (!authUser) return;
 
   try {
-    let body = req.body;
-
-    if (body && typeof body === 'object' && !Buffer.isBuffer(body)) {
-      // already parsed
-    } else {
-      let rawBuffer = Buffer.isBuffer(body) ? body : null;
-      if (!rawBuffer) {
-        const chunks = [];
-        for await (const chunk of req) {
-          chunks.push(chunk);
-        }
-        rawBuffer = Buffer.concat(chunks);
-      }
-
-      const contentType = req.headers['content-type'] || '';
-      if (contentType.includes('multipart/form-data')) {
-        const boundaryMatch = contentType.match(/boundary=([^;]+)/);
-        if (boundaryMatch) {
-          const boundary = boundaryMatch[1].trim();
-          body = parseMultipart(rawBuffer, boundary);
-        }
-      } else if (contentType.includes('application/json')) {
-        try {
-          body = JSON.parse(rawBuffer.toString('utf-8'));
-        } catch (e) {
-          body = {};
-        }
-      } else {
-        const rawStr = rawBuffer.toString('utf-8');
-        try {
-          body = JSON.parse(rawStr);
-        } catch (e) {
-          const params = new URLSearchParams(rawStr);
-          body = Object.fromEntries(params.entries());
-        }
-      }
-    }
-
-    if (!body || typeof body !== 'object') {
-      body = {};
-    }
+    const body = await parseRequestBody(req);
 
     let submissionId = parseInt(body.submission_id || body.response_id || '0', 10);
     const uhid = (body.uhid || '').trim();
@@ -93,17 +31,31 @@ export default async function handler(req, res) {
     const preventiveAction = body.preventive_action || body.preventiveAction || '';
     const inchargeName = body.incharge_name || body.inchargeName || '';
 
-    // If submission_id not provided but UHID is provided, look up submission_id
+    const rawHospitalId = body.hospital_id || req.query?.hospital_id || '';
+    const requestedHospitalId = rawHospitalId
+      ? await resolveHospitalIdFromDb(query, rawHospitalId, null)
+      : null;
+    if (rawHospitalId && !requestedHospitalId) {
+      return res.status(400).json({ success: false, message: 'Valid hospital identifier is required.' });
+    }
+    const scopedHospitalId = isSuperAdminRole(authUser.role)
+      ? requestedHospitalId
+      : (Number(authUser.hospital_id) || requestedHospitalId);
+
+    // If submission_id not provided but UHID is provided, look up latest submission_id scoped to hospital
     if (!submissionId || isNaN(submissionId) || submissionId <= 0) {
       if (uhid) {
-        const lookupRes = await query(
-          `SELECT fs.submission_id 
+        const lookupParams = [uhid];
+        let lookupSql = `SELECT fs.submission_id 
            FROM feedback_submission fs
            JOIN patient p ON p.patient_id = fs.patient_id
-           WHERE p.uhid = $1
-           ORDER BY fs.submission_id DESC LIMIT 1`,
-          [uhid]
-        );
+           WHERE LOWER(TRIM(p.uhid)) = LOWER($1)`;
+        if (scopedHospitalId && Number(scopedHospitalId) > 0) {
+          lookupParams.push(Number(scopedHospitalId));
+          lookupSql += ` AND fs.hospital_id = $2`;
+        }
+        lookupSql += ` ORDER BY fs.submission_id DESC LIMIT 1`;
+        const lookupRes = await query(lookupSql, lookupParams);
         if (lookupRes.rows.length > 0) {
           submissionId = parseInt(lookupRes.rows[0].submission_id, 10);
         }
@@ -111,38 +63,29 @@ export default async function handler(req, res) {
     }
 
     if (!submissionId || isNaN(submissionId) || submissionId <= 0) {
-      return res.status(200).json({ success: false, message: 'Missing valid submission ID or UHID.' });
+      return res.status(400).json({ success: false, message: 'Missing valid submission ID or UHID.' });
     }
 
-    // Enforce hospital isolation on complaint review writes
-    if (!isSuperAdminRole(authUser.role)) {
-      const ownerRes = await query(
-        'SELECT hospital_id FROM feedback_submission WHERE submission_id = $1 LIMIT 1',
-        [submissionId]
-      );
-      if (ownerRes.rows.length > 0 && Number(ownerRes.rows[0].hospital_id) !== Number(authUser.hospital_id)) {
-        return res.status(403).json({ success: false, message: 'Forbidden: submission belongs to another hospital.' });
-      }
+    // Verify submission existence (404) and enforce hospital isolation (403) across all roles
+    const ownerRes = await query(
+      'SELECT hospital_id FROM feedback_submission WHERE submission_id = $1 LIMIT 1',
+      [submissionId]
+    );
+    if (!ownerRes.rows || ownerRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Feedback submission not found.' });
+    }
+
+    const ownerHospitalId = Number(ownerRes.rows[0].hospital_id);
+    if (!isSuperAdminRole(authUser.role) && ownerHospitalId !== Number(authUser.hospital_id)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: submission belongs to another hospital.' });
+    }
+    if (requestedHospitalId && Number(requestedHospitalId) !== ownerHospitalId) {
+      return res.status(403).json({ success: false, message: 'Forbidden: submission belongs to another hospital.' });
     }
 
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-
-      // Ensure table exists
-      await client.query(`
-        CREATE TABLE IF NOT EXISTS complaint_review (
-          review_id SERIAL PRIMARY KEY,
-          submission_id INTEGER NOT NULL,
-          review_comments TEXT,
-          review_date DATE,
-          corrective_action TEXT,
-          preventive_action TEXT,
-          incharge_name VARCHAR(255),
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-      `);
 
       // Check if complaint_review row already exists
       const existing = await client.query(
@@ -166,12 +109,17 @@ export default async function handler(req, res) {
       }
 
       // Mark feedback_submission as Reviewed / Resolved
-      await client.query(
+      const subUpdRes = await client.query(
         `UPDATE feedback_submission 
          SET status = 'Reviewed', updated_at = NOW()
-         WHERE submission_id = $1`,
+         WHERE submission_id = $1
+         RETURNING submission_id`,
         [submissionId]
       );
+      if (!subUpdRes.rows || subUpdRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Feedback submission not found.' });
+      }
 
       await client.query('COMMIT');
 
@@ -183,12 +131,12 @@ export default async function handler(req, res) {
     } catch (dbErr) {
       await client.query('ROLLBACK');
       console.error('Database error in save-office-use:', dbErr);
-      return res.status(500).json({ success: false, message: 'Database error: ' + dbErr.message });
+      return res.status(500).json({ success: false, message: 'Unable to save office use details. Please try again.' });
     } finally {
       client.release();
     }
   } catch (err) {
     console.error('Save office use error:', err);
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: 'Unable to save office use details. Please try again.' });
   }
 }

@@ -1,19 +1,23 @@
 import { query } from './_lib/db.js';
+import { applyCorsHeaders } from './_lib/auth.js';
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  const cors = applyCorsHeaders(req, res, {
+    methods: 'GET, OPTIONS',
+    headers: 'Content-Type',
+    allowCredentials: false,
+    noStore: true
+  });
 
   if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+    return res.status(cors.origin && !cors.trusted ? 403 : 200).end();
   }
 
   try {
     const result = await query(`
       SELECT hospital_id, hospital_code, slug, name, address1, address2, mobile, email, website, logo, status 
       FROM hospital 
+      WHERE COALESCE(LOWER(TRIM(status)), 'active') = 'active'
       ORDER BY hospital_id ASC
     `);
 
@@ -43,7 +47,7 @@ export default async function handler(req, res) {
     console.error('Error in get-hospitals API:', error);
     return res.status(500).json({
       success: false,
-      message: error.message || 'Failed to fetch hospitals'
+      message: 'Unable to load hospitals. Please try again.'
     });
   }
 }

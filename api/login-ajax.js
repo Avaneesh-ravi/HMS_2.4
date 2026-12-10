@@ -4,6 +4,7 @@ import { query } from './_lib/db.js';
 import {
   ADMIN_COOKIE_NAME,
   PORTAL_COOKIE_NAME,
+  applyCorsHeaders,
   clearAuthCookie,
   extractBearerToken,
   isSuperAdminRole,
@@ -12,16 +13,7 @@ import {
   signAuthToken,
   verifyAuthToken
 } from './_lib/auth.js';
-
-function resolveHospitalId(rawId) {
-  const str = String(rawId || '').toLowerCase().trim();
-  if (!str) return 0;
-  if (str === '1' || str.includes('apl') || str.includes('apollo')) return 1;
-  if (str === '2' || str.includes('cmc') || str.includes('city')) return 2;
-  if (str === '3' || str.includes('gov') || str.includes('govt')) return 3;
-  const num = parseInt(str, 10);
-  return isNaN(num) ? 0 : num;
-}
+import { parseRequestBody, resolveHospitalIdFromDb } from './_lib/request.js';
 
 async function verifyPasswordHash(plainPassword, storedHash) {
   if (!plainPassword || !storedHash || typeof storedHash !== 'string') {
@@ -50,20 +42,16 @@ async function verifyPasswordHash(plainPassword, storedHash) {
   return { matched: false, needsUpgrade: false };
 }
 
-function setCorsHeaders(req, res) {
-  const origin = req.headers?.origin;
-  res.setHeader('Access-Control-Allow-Origin', origin || '*');
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-}
-
 export default async function handler(req, res) {
-  setCorsHeaders(req, res);
+  const cors = applyCorsHeaders(req, res, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Authorization',
+    allowCredentials: true,
+    noStore: true
+  });
 
   if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+    return res.status(cors.origin && !cors.trusted ? 403 : 200).end();
   }
 
   const action = String(req.query?.action || '').toLowerCase().trim();
@@ -122,17 +110,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    let body = req.body;
-    if (typeof body === 'string') {
-      try {
-        body = JSON.parse(body);
-      } catch (e) {
-        body = {};
-      }
-    }
-    body = body || {};
+    const body = await parseRequestBody(req);
 
-    const hospitalId = resolveHospitalId(body.hospital_id);
+    const rawHospitalId = String(body.hospital_id ?? '').trim();
+    const resolvedHospitalId = await resolveHospitalIdFromDb(query, rawHospitalId, null);
+    if (rawHospitalId && resolvedHospitalId === null) {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid user ID or password for this hospital. Please check your credentials.'
+      });
+    }
+    const hospitalId = resolvedHospitalId || 0;
     const identifier = String(body.email || body.username || body.userid || '').trim().toLowerCase();
     const password = String(body.password || '').trim();
     const loginType = String(body.login_type || 'admin').toLowerCase().trim();
@@ -171,6 +159,22 @@ export default async function handler(req, res) {
         return res.status(401).json({
           success: false,
           message: 'Invalid user ID or password for this hospital. Please check your credentials.'
+        });
+      }
+
+      // Ensure target hospital exists and is Active even when logging in without explicit hospital_id
+      const hospStatusRes = await query(
+        `SELECT hospital_id
+         FROM hospital
+         WHERE hospital_id = $1
+           AND COALESCE(LOWER(TRIM(status)), 'active') = 'active'
+         LIMIT 1`,
+        [targetHid]
+      );
+      if (!hospStatusRes.rows || hospStatusRes.rows.length === 0) {
+        return res.status(401).json({
+          success: false,
+          message: 'This healthcare center is inactive or unavailable.'
         });
       }
 
