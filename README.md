@@ -46,10 +46,10 @@ The application digitizes the official 5-page hospital patient feedback & qualit
   - **OP Patients**: OP Number and OP Visit Date are mandatory before proceeding.
   - **IP Patients**: IP Number, Admission Date, and Discharge Date are mandatory before proceeding.
   - **OTP & Email Security**: Verify OTP button is disabled until a valid 6-digit numeric OTP is entered; Email verification and sending actions are blocked until standard RFC email syntax is satisfied.
-- **UHID Auto-Lookup**: Patient identity verification via `/api/get-patient` pre-filling patient records.
-- **Office Use Persistence Across Refresh**: Complete multi-layer persistence (`React state` + `localStorage.hms_saved_office_use` + `localStorage.hms_new_submissions` + PostgreSQL `complaint_review` table) ensuring all 5 audit fields and `Resolved ✓` badges remain populated across page refreshes.
-- **JWT Session Protection & Anti-Tampering**: URL parameters and admin API routes are strictly verified via signed HS256 JWTs (`HttpOnly` cookies + `Authorization: Bearer` headers) backed by `hospital_admin` and `system_admin` database tables (`bcryptjs`), preventing client-side tampering or cross-hospital access.
-- **Distinct Hospital Admin Authentication**: Database-verified unique credentials per hospital with strict cross-hospital isolation (`apl-8092`, `cmc-4719`, `gov-3185`).
+- **UHID Auto-Lookup**: JWT-authenticated patient identity verification via `/api/get-patient` pre-filling patient records cleanly per hospital.
+- **Office Use Persistence Across Refresh**: Complete multi-layer persistence (`React state` + hospital-scoped `localStorage` + PostgreSQL `complaint_review` table) ensuring all 5 audit fields and `Resolved ✓` badges remain populated across page refreshes.
+- **JWT Session Protection & Anti-Tampering**: URL parameters, UHID lookups, and admin API routes are strictly verified via signed HS256 JWTs (`HttpOnly` cookies + `Authorization: Bearer` headers) backed by `hospital_admin` and `system_admin` database tables (`bcryptjs`), preventing client-side tampering or cross-hospital access.
+- **Distinct Hospital Admin Authentication**: Database-verified unique credentials per active hospital resolved dynamically from PostgreSQL with strict cross-hospital isolation (`401`/`403` enforcement).
 - **Native Excel Unicode Export**: Zero mojibake Tamil export rendering clean fonts and star ratings in both Microsoft Excel on Windows and Google Sheets.
 - **Dynamic Department Ratings**: Interactive 5-star scales and animated emoji rating cards.
 - **Yes / No Service Inquiries**: Binary questions for cleanliness, cost transparency, and doctor treatment.
@@ -78,9 +78,9 @@ The application digitizes the official 5-page hospital patient feedback & qualit
 ```plaintext
 HMS_V6.6/
 ├── api/                           # Vercel Serverless API Functions (Node.js)
-│   ├── _lib/                      # Shared server helpers (auth.js, db.js, store.js, fallback_data.js)
+│   ├── _lib/                      # Shared server helpers (auth.js, db.js, request.js, store.js)
 │   ├── get-hospitals.js           # Hospital Profile & Branding Endpoint
-│   ├── get-patient.js             # Patient Verification & UHID Lookup
+│   ├── get-patient.js             # [Portal/Admin JWT] Patient Verification & UHID Lookup
 │   ├── get-questions.js           # Dynamic Question Registry API
 │   ├── get-responses.js           # [Admin JWT] Submissions & Complaint Review Fetch API
 │   ├── login-ajax.js              # DB-only Auth, JWT Issuance, Session Check & Logout API
@@ -95,11 +95,10 @@ HMS_V6.6/
 │   │   │   ├── components/
 │   │   │   │   ├── admin/         # Modular Admin Subcomponents (Sidebar, Header, Modal)
 │   │   │   │   ├── AdminDashboard.tsx   # Admin Coordinator Component
-│   │   │   │   ├── HospitalSelection.tsx# Hospital Picker & Portal Login Component
+│   │   │   │   ├── HospitalSelection.tsx# Dynamic Hospital Picker & Portal Login Component
 │   │   │   │   ├── EmojiRating.tsx, StarRating.tsx, FeedbackCard.tsx, etc.
 │   │   │   │   └── WelcomePage.tsx      # Welcome Screen Component
-│   │   │   ├── App.tsx            # Patient Feedback Wizard Coordinator
-│   │   │   └── real_db_data.ts    # Seed & Fallback Mock Data
+│   │   │   └── App.tsx            # Patient Feedback Wizard Coordinator
 │   │   ├── services/              # API Client, Print & Export Logic
 │   │   │   ├── api.service.ts     # Auth headers & HTTP Client
 │   │   │   ├── export.service.ts  # Structured CSV/Excel Export Engine
@@ -110,9 +109,12 @@ HMS_V6.6/
 │   └── sync-dist.js               # Build-time multi-target asset sync script
 ├── public/                        # Static Assets & Public Index (served by Vercel)
 ├── .env.example                   # Required Environment Variables template
-├── database_schema.sql            # Complete PostgreSQL Database Schema (18 active tables)
-├── database_dump_with_data.sql    # Complete Database Dump (Schema + Seed/Live Records)
-├── database_migration_cleanup.sql # One-time migration to drop duplicate tables & upgrade bcrypt hashes
+├── database_schema.sql            # Complete PostgreSQL Database Schema (18 canonical tables)
+├── database_dump_with_data.sql    # Snapshot Database Dump
+├── database_migration_cleanup.sql # Drop legacy plural tables & upgrade bcrypt hashes
+├── database_migration_phase2a_ratings.sql # Phase 2A: `ratings.submission_id` FK & index
+├── database_migration_phase2c_visits_and_departments.sql # Phase 2C: OP/IP visit & referral isolation + dept index
+├── tests/hms.test.mjs             # Automated repository test suite
 ├── AI_DEVELOPMENT_CONTEXT.md      # Architecture, invariants & AI prompt guide
 ├── TOI_DOCUMENT.md                # Official Transfer of Information (TOI) Handover Manual
 ├── TEST_REPORTS_AND_CORRECTIONS.md# Complete QA Defect Tracking & Resolution Matrix
