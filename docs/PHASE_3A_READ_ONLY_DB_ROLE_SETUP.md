@@ -206,7 +206,7 @@ Once you approve and create `hms_readonly` on `HMS` (`oeithmuipahqhaoznznd`), co
      ```
    - *(Note: If Supavisor rejects a newly created custom Postgres role on a Free-tier shared pooler because Supavisor only syncs dashboard-managed roles or `postgres.<ref>`, use Option 1 over IPv6 or test with `supabase_read_only_user.oeithmuipahqhaoznznd` only if explicitly desired.)*
 3. **Single Connection String Alternative (`DATABASE_URL`):**
-   - [api/_lib/db.js](file:///c:/xampp/htdocs/HMS_V6.6/api/_lib/db.js#L8-L18) also accepts `DATABASE_URL=postgresql://<DB_USER>:<URL_ENCODED_PASS>@<DB_HOST>:5432/postgres` with `ssl: { rejectUnauthorized: false }` built in.
+    - [api/_lib/db.js](../api/_lib/db.js#L8-L18) also accepts `DATABASE_URL=postgresql://<DB_USER>:<URL_ENCODED_PASS>@<DB_HOST>:5432/postgres` with `ssl: { rejectUnauthorized: false }` built in.
 
 ### How Connectivity & Least-Privilege Read-Only Access Will Be Verified Next
 Once `.env` is saved locally, Phase 3A.1 Steps 3–4 will run via `node --env-file=.env`:

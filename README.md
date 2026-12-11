@@ -45,7 +45,7 @@ The application digitizes the official 5-page hospital patient feedback & qualit
 - **Strict Conditional Validation**:
   - **OP Patients**: OP Number and OP Visit Date are mandatory before proceeding.
   - **IP Patients**: IP Number, Admission Date, and Discharge Date are mandatory before proceeding.
-  - **OTP & Email Security**: Verify OTP button is disabled until a valid 6-digit numeric OTP is entered; Email verification and sending actions are blocked until standard RFC email syntax is satisfied.
+   - **Contact-field validation**: Email syntax is checked client-side. Mobile/email OTP UI is a mock flow only; no SMS/email delivery or server-side OTP verification is configured.
 - **UHID Auto-Lookup**: JWT-authenticated patient identity verification via `/api/get-patient` pre-filling patient records cleanly per hospital.
 - **Office Use Persistence Across Refresh**: Complete multi-layer persistence (`React state` + hospital-scoped `localStorage` + PostgreSQL `complaint_review` table) ensuring all 5 audit fields and `Resolved ✓` badges remain populated across page refreshes.
 - **JWT Session Protection & Anti-Tampering**: URL parameters, UHID lookups, and admin API routes are strictly verified via signed HS256 JWTs (`HttpOnly` cookies + `Authorization: Bearer` headers) backed by `hospital_admin` and `system_admin` database tables (`bcryptjs`), preventing client-side tampering or cross-hospital access.
@@ -54,7 +54,7 @@ The application digitizes the official 5-page hospital patient feedback & qualit
 - **Dynamic Department Ratings**: Interactive 5-star scales and animated emoji rating cards.
 - **Yes / No Service Inquiries**: Binary questions for cleanliness, cost transparency, and doctor treatment.
 - **Office Use & Problem Resolution Action Log**: Quality officer workflow to log investigations, corrective actions, preventive policies, and incharge accountability.
-- **Dynamic Survey Question Builder**: Add, edit, reorder (drag-and-drop), and manage bilingual labels for survey questions.
+- **Dynamic Survey Question Builder**: Add, edit, reorder (drag-and-drop), and manage bilingual labels for survey questions; saves persist through the hospital-scoped `/api/save-questions` route and are loaded from PostgreSQL.
 - **Clean 3-Section Excel / CSV Export**: Structured report containing Department Ratings summary, Yes/No breakdown, and individual patient responses with office action logs.
 - **100% Full-Width A4 Print Engine**: Clean executive print layout without sidebar interference.
 - **Direct Admin Routing**: Direct access to the admin dashboard via `?view=admin` or `?admin=true`.
@@ -109,11 +109,8 @@ HMS_V6.6/
 │   └── sync-dist.js               # Build-time multi-target asset sync script
 ├── public/                        # Static Assets & Public Index (served by Vercel)
 ├── .env.example                   # Required Environment Variables template
-├── database_schema.sql            # Complete PostgreSQL Database Schema (18 canonical tables)
-├── database_dump_with_data.sql    # Snapshot Database Dump
-├── database_migration_cleanup.sql # Drop legacy plural tables & upgrade bcrypt hashes
-├── database_migration_phase2a_ratings.sql # Phase 2A: `ratings.submission_id` FK & index
-├── database_migration_phase2c_visits_and_departments.sql # Phase 2C: OP/IP visit & referral isolation + dept index
+├── database_schema.sql            # Base definitions for 18 canonical PostgreSQL tables
+├── docs/                          # Project audit, legacy-table assessment & DB-role setup notes
 ├── tests/hms.test.mjs             # Automated repository test suite
 ├── AI_DEVELOPMENT_CONTEXT.md      # Architecture, invariants & AI prompt guide
 ├── TOI_DOCUMENT.md                # Official Transfer of Information (TOI) Handover Manual
@@ -152,12 +149,11 @@ Follow this step-by-step guide to set up, run, and deploy this project from scra
    - **Database Password**: Set a strong password and **save it securely**.
    - **Region**: Select the region closest to you (e.g., `South Asia (Mumbai)` or `Singapore`).
    - Click **Create new project** and wait ~2 minutes for initialization.
-3. **Import Database Schema & Data**:
+3. **Prepare the Database**:
    - In your Supabase project dashboard, click **SQL Editor** from the left menu.
    - Click **New query**.
-   - Open the file [`database_dump_with_data.sql`](./database_dump_with_data.sql) from this repository, copy all its text, and paste it into the Supabase SQL Editor.
-   - Click **Run** (or press `Ctrl + Enter`).
-   - You will see `Success: No rows returned` — all 18 tables and 2,300+ sample records are now imported!
+   - Review [`database_schema.sql`](./database_schema.sql), which defines the 18 canonical table structures. It contains no seed data and is not a complete deployment bootstrap: sequences, runtime constraints/indexes, RLS policies, and database grants must be provisioned through an approved environment-specific setup.
+   - Use a dedicated non-production database for initial setup and verification. This repository does not include historical migration scripts or a patient-data dump; do not substitute production data or credentials.
 4. **Get Database Connection Details**:
    - In Supabase, go to **Project Settings (gear icon)** $\rightarrow$ **Database**.
    - Under **Connection parameters**, note down:
@@ -218,6 +214,7 @@ Follow this step-by-step guide to set up, run, and deploy this project from scra
    - Select your cloned repository `HMS_2.4`.
 3. **Configure Environment Variables in Vercel**:
    - Before clicking Deploy, expand the **Environment Variables** section.
+   - Configure separate database credentials and `JWT_SECRET` values for **Preview** and **Production**; do not point Preview at production data.
    - Add the following keys:
      | Name | Value |
      |---|---|
