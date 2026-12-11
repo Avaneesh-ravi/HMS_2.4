@@ -1091,6 +1091,14 @@ export function AdminDashboard({
     }
   };
 
+  const moveYesNoQuestion = (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= yesNoQuestions.length) return;
+    const updated = [...yesNoQuestions];
+    [updated[index], updated[targetIndex]] = [updated[targetIndex], updated[index]];
+    updateYesNoQuestions(updated);
+  };
+
   const [isSavingQuestions, setIsSavingQuestions] = useState(false);
 
   const handleSaveQuestions = async () => {
@@ -2491,11 +2499,32 @@ export function AdminDashboard({
 
                       <div className={yesNoLayoutMode === '2-column' ? 'grid grid-cols-1 md:grid-cols-2 gap-4' : 'space-y-4'}>
                         {/* Yes/No Question Cards */}
-                        {yesNoQuestions.map((question) => (
+                        {yesNoQuestions.map((question, index) => (
                           <div key={question.id} className="border-l-4 border-l-[#0D9488] bg-white border border-gray-200 rounded-2xl p-5 shadow-sm hover:shadow-lg transition-all">
                             {/* Top Row */}
                             <div className="flex items-start gap-3 mb-4">
-                              <GripVertical className="w-5 h-5 text-gray-400 cursor-grab active:cursor-grabbing mt-1" />
+                              <div className="flex flex-col -mt-1">
+                                <button
+                                  type="button"
+                                  aria-label="Move question up"
+                                  title="Move question up"
+                                  disabled={index === 0}
+                                  onClick={() => moveYesNoQuestion(index, -1)}
+                                  className="text-gray-500 hover:text-teal-700 disabled:opacity-30"
+                                >
+                                  <ChevronUp className="w-5 h-5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Move question down"
+                                  title="Move question down"
+                                  disabled={index === yesNoQuestions.length - 1}
+                                  onClick={() => moveYesNoQuestion(index, 1)}
+                                  className="text-gray-500 hover:text-teal-700 disabled:opacity-30"
+                                >
+                                  <ChevronDown className="w-5 h-5" />
+                                </button>
+                              </div>
                               <div className="flex-1">
                                 <h4 className="font-bold text-[15px] text-[#1a1a2e] leading-tight">{question.label}</h4>
                                 <p className="text-[13px] text-gray-600 mt-0.5">{question.tamilLabel}</p>
