@@ -264,6 +264,86 @@ describe('2. api/save-questions.js & api/save-branding.js (Phase 2A/2B)', () => 
     ]);
   });
 
+  it('persists target-hospital departments and ordered rating and yes/no questions', async () => {
+    dbState.failConnect = false;
+    dbState.queryHandler = async (sql, params) => activeHospital1Query(sql, params) || { rows: [] };
+    const executed = [];
+    let nextRatingId = 101;
+    let nextYesNoId = 201;
+    dbState.clientQueryHandler = async (sql, params) => {
+      executed.push({ sql, params });
+      if (sql.includes('SELECT feedback_form_id FROM feedback_form')) return { rows: [{ feedback_form_id: 7 }] };
+      if (sql.includes('INSERT INTO rating_question (question_tag')) {
+        return { rows: [{ question_id: nextRatingId++ }] };
+      }
+      if (sql.includes('INSERT INTO yesno_question (question_en')) {
+        return { rows: [{ yesno_question_id: nextYesNoId++ }] };
+      }
+      return { rows: [] };
+    };
+
+    const req = createMockReq({
+      method: 'POST',
+      headers: { authorization: `Bearer ${superAdminToken}` },
+      body: {
+        hospital_id: 1,
+        departments: [' Cardiology ', 'cardiology', ' Neurology '],
+        questions: [
+          { id: 'new_rating_a', label: 'Reception', tamilLabel: 'வரவேற்பு', ratingMode: 'star' },
+          { id: 'new_rating_b', label: 'Nursing', tamilLabel: 'செவிலியர்', ratingMode: 'emoji' }
+        ],
+        yesno_questions: [
+          { id: 'yesno_new_a', label: 'Clean room?', tamilLabel: 'அறை சுத்தமாக உள்ளதா?', describeIssueTrigger: 'both' },
+          { id: 'yesno_new_b', label: 'Staff helpful?', tamilLabel: 'ஊழியர்கள் உதவிகரமாக இருந்தார்களா?', describeIssueTrigger: 'yes' }
+        ],
+        settings: { layoutMode: '2-column', combinePages: false }
+      }
+    });
+    const res = createMockRes();
+    await saveQuestionsHandler(req, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.deepEqual(res.body.departments, ['Cardiology', 'Neurology']);
+    const departmentUpsert = executed.find((entry) => entry.sql.includes('INSERT INTO department'));
+    assert.match(departmentUpsert.sql, /ON CONFLICT \(hospital_id, \(LOWER\(TRIM\(department_name\)\)\)\)/);
+    assert.deepEqual(departmentUpsert.params, ['Cardiology', 'CARDIOLOGY', 1]);
+
+    const ratingMappings = executed.filter((entry) => entry.sql.includes('INSERT INTO feedback_form_rating_question'));
+    assert.deepEqual(ratingMappings.map((entry) => entry.params), [[7, 101, 1], [7, 102, 2]]);
+    const yesNoMappings = executed.filter((entry) => entry.sql.includes('INSERT INTO feedback_form_yesno_question'));
+    assert.deepEqual(yesNoMappings.map((entry) => entry.params), [[7, 201, 1], [7, 202, 2]]);
+    assert.deepEqual(executed.find((entry) => entry.sql.includes('UPDATE yesno_question SET status'))?.params, [1, [201, 202]]);
+  });
+
+  it('persists empty departments and clears question mappings when every item is removed', async () => {
+    dbState.failConnect = false;
+    dbState.queryHandler = async (sql, params) => activeHospital1Query(sql, params) || { rows: [] };
+    const executed = [];
+    dbState.clientQueryHandler = async (sql, params) => {
+      executed.push({ sql, params });
+      if (sql.includes('SELECT feedback_form_id FROM feedback_form')) return { rows: [{ feedback_form_id: 7 }] };
+      return { rows: [] };
+    };
+
+    const req = createMockReq({
+      method: 'POST',
+      headers: { authorization: `Bearer ${superAdminToken}` },
+      body: { hospital_id: 1, departments: [], questions: [], yesno_questions: [], settings: {} }
+    });
+    const res = createMockRes();
+    await saveQuestionsHandler(req, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.departments, []);
+    assert.deepEqual(executed.find((entry) => entry.sql.includes('UPDATE feedback_form SET'))?.params[5], '[]');
+    assert.deepEqual(executed.find((entry) => entry.sql.includes('UPDATE department SET is_active'))?.params, [1, []]);
+    assert.deepEqual(executed.find((entry) => entry.sql.includes('UPDATE rating_question SET active'))?.params, [1, []]);
+    assert.deepEqual(executed.find((entry) => entry.sql.includes('UPDATE yesno_question SET status'))?.params, [1, []]);
+    assert.ok(executed.some((entry) => entry.sql.includes('DELETE FROM feedback_form_rating_question')));
+    assert.ok(executed.some((entry) => entry.sql.includes('DELETE FROM feedback_form_yesno_question')));
+  });
+
   it('returns HTTP 500 and rolls back on DB failure without returning fake 200 success', async () => {
     delete store.SAVED_QUESTIONS_BY_HOSPITAL[1];
     dbState.failConnect = false;
@@ -644,6 +724,46 @@ describe('3. api/submit-feedback.js (Repeat Visits, Departments & Safety)', () =
 });
 
 describe('4. api/get-responses.js & api/get-questions.js (Phase 2A/2B/2C)', () => {
+  it('reloads mapped questions in display order and preserves an explicitly empty department list', async () => {
+    dbState.queryHandler = async (sql) => {
+      if (sql.includes('FROM hospital')) {
+        return { rows: [{ hospital_id: 1, hospital_code: 'H1', name: 'Hospital One' }] };
+      }
+      if (sql.includes('FROM feedback_form WHERE')) {
+        return { rows: [{ feedback_form_id: 7, hospital_id: 1, departments: '[]', layout_mode: 2, combine_pages: 0 }] };
+      }
+      if (sql.includes('FROM feedback_form_rating_question ffrq')) {
+        return {
+          rows: [
+            { id: 101, label: 'Reception', tamilLabel: 'வரவேற்பு', rating_grade: 'star', display_order: 1 },
+            { id: 102, label: 'Nursing', tamilLabel: 'செவிலியர்', rating_grade: 'emoji', display_order: 2 }
+          ]
+        };
+      }
+      if (sql.includes('FROM feedback_form_yesno_question ffyq')) {
+        return {
+          rows: [
+            { id: 201, label: 'Clean room?', tamilLabel: 'அறை சுத்தமாக உள்ளதா?', describe_issue_trigger: 'both', display_order: 1 },
+            { id: 202, label: 'Staff helpful?', tamilLabel: 'ஊழியர்கள் உதவிகரமாக இருந்தார்களா?', describe_issue_trigger: 'yes', display_order: 2 }
+          ]
+        };
+      }
+      if (sql.includes('FROM department WHERE')) return { rows: [] };
+      return { rows: [] };
+    };
+
+    const req = createMockReq({ method: 'GET', query: { hospital_id: '1' } });
+    const res = createMockRes();
+    await getQuestionsHandler(req, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.data.map((question) => question.id), ['101', '102']);
+    assert.deepEqual(res.body.yesno_data.map((question) => question.id), ['201', '202']);
+    assert.equal(res.body.yesno_data[0].describeIssueTrigger, 'both');
+    assert.deepEqual(res.body.departments, []);
+    assert.deepEqual(res.body.settings.departments, []);
+  });
+
   it('isolates repeat visits (OP/IP dates, ratings, referrals, Office Use) and counts JS Date todayResponses', async () => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const todayDateObj = new Date(`${todayIso}T09:30:00.000Z`);
