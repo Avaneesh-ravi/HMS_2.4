@@ -1,23 +1,19 @@
-# HMS V6.6 (HMS_2.4) — Complete Stage 1 Project Audit & Stage 2 Configuration Assessment
+# HMS V6.6 (HMS_2.4) — Current Repository Audit
 
-**Audit Date:** 2026-12-10  
-**Repository:** `Avaneesh-ravi/HMS_2.4` (Production URL: `https://hms-2-4.vercel.app`)  
-**Workspace:** `C:\xampp\htdocs\HMS_V6.6\`  
-**Branch / Base Commit:** `main` @ `8fb1f09` (Backup branch: `backup/before-hms-corrections`)  
-**Stage Scope:** Strictly read-only repository audit (zero application source, test, schema, or migration files modified; zero SQL executed; zero commits, pushes, or deployments).
+**Audit Date:** 2026-12-11
+**Repository:** `Avaneesh-ravi/HMS_2.4` (Production URL: `https://hms-2-4.vercel.app`)
+**Audited Remote Snapshot:** `origin/main` at `b03ff0c` after fetching `origin`
+**Scope:** Tracked repository, code, tests, and docs. No live Supabase query or production database change was performed.
 
----
+## 1. Current Baseline
 
-## 1. Completed Phases & Current Baseline
-
-| Phase | Scope | Current Status | Key Verification Report |
+| Area | Current repository state |
 |---|---|---|---|
-| **Phase 1** | Full-stack repository inspection, issue inventory, backup branch (`backup/before-hms-corrections`), correction roadmap | **COMPLETED** | [HMS_AUDIT_REPORT.md](file:///c:/xampp/htdocs/HMS_V6.6/docs/HMS_AUDIT_REPORT.md), [HMS_CORRECTION_PLAN.md](file:///c:/xampp/htdocs/HMS_V6.6/docs/HMS_CORRECTION_PLAN.md) |
-| **Phase 2A** | Fixed 8-col/7-val SQL bug in `save-questions.js`, centralized `api/_lib/request.js`, added `ratings.submission_id` migration (`database_migration_phase2a_ratings.sql`), persisted `op_date` & `why_choose_us`, sanitized DB errors, removed premature HTTP 200 fallbacks | **COMPLETED & VERIFIED** *(Mocked DB)* | [PHASE_2A_FINAL_SECURITY_REPORT.md](file:///c:/xampp/htdocs/HMS_V6.6/docs/PHASE_2A_FINAL_SECURITY_REPORT.md) |
-| **Phase 2B** | Removed 847 KB `real_db_data.ts` & 841 KB `fallback_data.js` patient PII datasets, removed hardcoded 3-hospital slug/ID assumptions, added active-hospital DB validation (`resolveHospitalIdFromDb`), dynamic UHID lookup + JWT `401`/`403` handling, hospital-scoped `localStorage` keys, TypeScript checks (`tsc --noEmit`) | **COMPLETED & VERIFIED** *(Mocked DB)* | [PHASE_2B_FINAL_VERIFICATION_REPORT.md](file:///c:/xampp/htdocs/HMS_V6.6/docs/PHASE_2B_FINAL_VERIFICATION_REPORT.md) |
-| **Phase 2C** | Repeat-visit OP/IP snapshot & referral isolation (`database_migration_phase2c_visits_and_departments.sql`), `submit-feedback.js` strict active/hospital-scoped department validation + `pg_advisory_xact_lock`, `save-office-use.js` `404`/`403` enforcement, `get-responses.js` zero-referral legacy isolation, `AdminDashboard.tsx` dead `mockResponses` & static trend removal, restored & expanded `tests/hms.test.mjs` (`25/25`) | **APPROVED FOR PHASE 2D** *(Mocked DB; Live DB NOT VERIFIED)* | [PHASE_2C_FINAL_INDEPENDENT_REVIEW.md](file:///c:/xampp/htdocs/HMS_V6.6/docs/PHASE_2C_FINAL_INDEPENDENT_REVIEW.md) |
-| **Phase 2D** | Frontend consolidation (`App.tsx`/`AdminDashboard.tsx` type/API deduplication, unused `OfficeUseModal.tsx`, `strict` TS cleanup) — per `docs/HMS_CORRECTION_PLAN.md` | **NOT STARTED** | Pending user scope/approval |
-| **Phase 2E / Closure** | Unused UI components/files hygiene, docs sync (`TOI_DOCUMENT.md`, `AI_DEVELOPMENT_CONTEXT.md`), staging PostgreSQL + E2E verification, deployment readiness | **NOT STARTED** | Pending staging DB & approval |
+| Authentication | `login-ajax.js` checks stored hashes in `hospital_admin`/`system_admin`; backend verifies signed JWTs and hospital scope. |
+| Application | Nine Vercel API routes, React/Vite SPA, per-hospital Form Builder persistence, feedback/reporting, and tenant-scoped data access. |
+| Schema | `database_schema.sql` defines 18 canonical singular tables; it is not a complete runtime bootstrap for constraints, sequences, grants, or RLS. |
+| Repository hygiene | The PII dump, historical migration scripts, intermediate phase reports, and generated `frontend_source/dist/` are not tracked. |
+| Maintained docs | [README.md](../README.md), [TOI_DOCUMENT.md](../TOI_DOCUMENT.md), [AI_DEVELOPMENT_CONTEXT.md](../AI_DEVELOPMENT_CONTEXT.md), and the three retained reports in `docs/`. |
 
 ---
 
@@ -47,14 +43,12 @@
 - **Build Outputs & Routing:**
   - `public/` (served by `vercel.json`) and `frontend/` (duplicate synced output).
   - `vercel.json`: Maps `/api/*` and legacy `/api/backend/*/*.php` URLs to `/api/*.js`, rewrites SPA paths to `/public/index.html`, sets `no-cache, no-store, must-revalidate`.
-- **Database Schema & Migrations:**
-  - `database_schema.sql`: 18 PostgreSQL tables (`public.*`).
-  - `database_dump_with_data.sql`: Full seed dump (note: contains historical inactive duplicate `Neurology` IDs `14` & `15` for hospital `1`, handled safely by partial unique index).
-  - `database_migration_cleanup.sql`: Legacy plural table drop (`feedbacks`, `patients`, `hospitals`) + bcrypt hash sync.
-  - `database_migration_phase2a_ratings.sql`: Unexecuted migration adding nullable `ratings.submission_id` + FK + index.
-  - `database_migration_phase2c_visits_and_departments.sql`: Unexecuted migration adding nullable `feedback_submission` OP/IP visit columns, `referral.submission_id` + FK + index, PL/pgSQL active-duplicate preflight check, and `idx_department_hospital_active_name_unique`.
-- **Automated Tests:**
-  - `tests/hms.test.mjs` (`1,313` lines, `25` tests across `6` suites via Node `--experimental-test-module-mocks`, last recorded run: `25/25` passing with mocked `pg` and DOM).
+- **Database Schema & Runtime Setup:**
+  - `database_schema.sql` defines 18 canonical singular table structures; it does not provision RLS, grants, sequences, or every runtime constraint/index.
+  - No patient-data dump or historical `database_migration_*.sql` scripts are tracked. Do not treat the base schema as a full production bootstrap.
+  - The legacy-table and read-only-role reports are historical assessments; their live database observations have not been independently rechecked in this audit.
+- **Build Outputs:** `frontend_source/dist/` is generated and ignored. `frontend/` and `public/` contain synced production assets, with Vercel serving `public/`.
+- **Automated Tests:** `tests/hms.test.mjs` runs with Node's test runner and mocked database calls. Current result: 32 passed, 1 skipped (the archived migration-file assertion), 0 failed.
 
 ---
 
@@ -67,94 +61,33 @@
 - Transactional feedback submission isolating repeat visits on `feedback_submission` & `referral` and validating active, hospital-owned departments under `pg_advisory_xact_lock`.
 - Admin Dashboard KPIs, responses filtering/sorting, department-wise analytics, CAPA Office Use saving (`404`/`403` guarded), drag-and-drop bilingual Form Builder, Branding Settings, CSV/Excel exports, and A4 Print views.
 
-### Planned Phase 2D Items (`docs/HMS_CORRECTION_PLAN.md` — Not Yet Started)
-1. **Frontend Consolidation & Type Safety:**
-   - Remove local duplicate interfaces in `App.tsx` (lines `70-111`) and `HospitalSelection.tsx` (lines `4-14`); import from `src/types/`.
-   - Consolidate duplicated inline `getApiUrl()` helpers (`9` occurrences across `App.tsx`, `AdminDashboard.tsx`, `HospitalSelection.tsx`) into `src/services/api.service.ts` (which is currently dead code with `0` imports).
-   - Resolve `OfficeUseModal.tsx` duplication: `AdminDashboard.tsx:14` imports `OfficeUseModal`, yet renders a separate duplicate inline modal at `AdminDashboard.tsx:4550-4680`.
-   - Enable stricter TypeScript checks cleanly (`frontend_source/tsconfig.json:14` currently has `"strict": false`) without breaking `App.tsx` or `AdminDashboard.tsx`.
-2. **Optional Phase 2E Repo Hygiene (Requires Explicit Approval):**
-   - `46` unused Radix/shadcn UI primitives in `frontend_source/src/app/components/ui/` (`UI_IMPORTS:0` across active files), plus unused npm dependencies in `frontend_source/package.json` (`@mui/material`, `@mui/icons-material`, `bootstrap`, `react-router`, `canvas-confetti`, etc. — verify `recharts` usage vs unused entries), and root `devDependencies` (`puppeteer-core`, `pdf-lib`).
-   - Duplicate synced `frontend/` vs `public/` directories (`vercel.json` serves `public/index.html`).
-   - Gitignored local snapshot `HMS_V2.2/` and non-runtime root PDFs/prompt markdown files.
-   - Documentation sync for [TOI_DOCUMENT.md](file:///c:/xampp/htdocs/HMS_V6.6/TOI_DOCUMENT.md) (`lines 43, 73, 97, 99`) and [AI_DEVELOPMENT_CONTEXT.md](file:///c:/xampp/htdocs/HMS_V6.6/AI_DEVELOPMENT_CONTEXT.md) (`lines 37, 51`), which still mention deleted `fallback_data.js`, `real_db_data.ts`, and static 3-hospital assumptions.
+### Implemented Application Capabilities
+- Dynamic multi-hospital selection, portal login, backend-verified sessions, and hospital-scoped UHID lookup.
+- Bilingual feedback wizard with OP/IP visits, ratings, Yes/No answers, referral, suggestions, and staff appreciations.
+- Admin overview, response/report tabs, office-use review, branding, and a Form Builder that persists questions and settings through hospital-scoped APIs.
+- CSV/Excel export and print views; nine top-level Vercel API routes.
 
 ### Incomplete / Client-Only Features
 - **Mobile & Email OTP Verification (`App.tsx:858-940`):** Comments explicitly state `// Mock send OTP`; `handleSendMobileOtp` / `handleSendEmailOtp` pre-fill `'111111'` in state and accept any 6-digit string locally with zero SMS/email gateway or server-side OTP verification.
 
 ---
 
-## 4. Technical Debt, Known Defects & Security Observations
+## 4. Verification & Known Limits
 
-| Severity | Finding | Location & Evidence | Impact & Notes |
-|---|---|---|---|
-| **HIGH (Operational / Release Gate)** | **Live PostgreSQL & Browser E2E unverified; pending Phase 2A & 2C migrations unexecuted** | `database_migration_phase2a_ratings.sql`, `database_migration_phase2c_visits_and_departments.sql` | Without applying migrations on PostgreSQL, `ratings.submission_id`, per-visit `feedback_submission` columns, `referral.submission_id`, `fk_referral_submission`, and `idx_department_hospital_active_name_unique` do not exist in live schema. *(APIs degrade gracefully via `information_schema.columns` checks, but full Phase 2A/2C isolation requires running migrations.)* |
-| **MEDIUM (Multi-Instance Cache)** | **In-memory serverless cache can serve stale Form Builder config on warm Lambda containers** | `api/_lib/store.js`, `api/get-questions.js:25-36`, `api/save-questions.js:280-287`, `api/save-branding.js:60` | `save-questions.js` writes to DB then populates `SAVED_QUESTIONS_BY_HOSPITAL[hospitalId]`; `get-questions.js` returns that warm container cache immediately before querying PostgreSQL. Across multiple Vercel containers or direct SQL updates, one container can serve stale config. |
-| **MEDIUM (CORS Policy)** | **Permissive origin reflection with `Access-Control-Allow-Credentials: true`** | `api/get-patient.js:13-14`, `api/get-responses.js:6-7`, `api/login-ajax.js:46-47`, `api/save-branding.js:7-8`, `api/save-office-use.js:6-7`, `api/save-questions.js:7-8` | Setting `Access-Control-Allow-Origin` to any incoming `req.headers.origin` alongside `Access-Control-Allow-Credentials: true` weakens cross-origin boundary guarantees; should use an explicit origin allowlist (`ALLOWED_ORIGINS` / same-origin host). |
-| **LOW / MEDIUM (Retry Logic)** | **HTTP `500` DB failure triggers duplicate retry request on Vercel** | `App.tsx:1462-1485`, `AdminDashboard.tsx:717, 1022, 1119, 1258, 1385` | Fetch loops break on `ok` or `4xx != 404`, so an HTTP `500` from `/api/...` falls through and calls the `.php` URL (which `vercel.json` rewrites to the exact same `.js` function), creating duplicate failing POST/GET invocations. |
-| **LOW (Schema Query Consistency)** | **`api/get-questions.js:149` uses `is_active = true` without `COALESCE`; `save-office-use.js:90-102` runs inline DDL** | `api/get-questions.js:149`, `api/save-office-use.js:90-102` | `get-questions.js:149` omits `COALESCE(is_active, true) = true` used in `get-responses.js:55` and `submit-feedback.js:228`. `save-office-use.js:90-102` still executes `CREATE TABLE IF NOT EXISTS complaint_review` per write. |
-| **LOW (Error Observability & Hygiene)** | **`68` empty `catch` blocks (`catch (_) {}`); unused TypeScript/dependency mismatches** | `App.tsx`, `AdminDashboard.tsx`, `HospitalSelection.tsx`, `frontend_source/package.json:76-80` | `frontend_source/package.json` specifies `typescript: ^7.0.2` (TypeScript 7 native preview installed) and `@types/react: ^19.2.17` alongside `react: 18.3.1`. Root `package.json` contains unused `puppeteer-core` and `pdf-lib`. `AdminDashboard.tsx:4629` still contains `"e.g. Dr. Ramesh Kumar / Quality Manager"` placeholder text. |
+- Repository tests: 32 passed, 1 skipped, 0 failed. The skipped assertion reads a historical migration file that is not tracked.
+- API JavaScript syntax checks and the frontend TypeScript check passed in the repository verification run.
+- This audit inspected code and committed documentation only; it did not query Supabase or verify browser E2E against a live deployment.
+- Mobile/email OTP screens are mock client-side UI; there is no configured delivery or server-side OTP validation.
 
----
+## 5. Database Security & Deployment
 
-## 5. Database Dependencies & Deployment Risks
+- The schema file defines 18 canonical singular tables and contains no RLS, policy, or grant statements. It also omits some runtime constraints and indexes expected by the API.
+- The [read-only database-role report](PHASE_3A_READ_ONLY_DB_ROLE_SETUP.md) records a historical inspection where RLS was enabled on the 18 canonical tables with zero policies. For roles subject to RLS, that is default-deny. Its proposed `hms_readonly` grants/policies are explicitly for review only and were not executed; current live permissions require a fresh read-only check.
+- `.env.example` contains placeholder `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS`, and `JWT_SECRET` values. `api/_lib/db.js` also supports `DATABASE_URL`. Keep separate credentials and signing secrets for Vercel Preview and Production.
+- `vercel.json` maps API compatibility paths to the nine serverless functions and routes the SPA to `public/index.html`. Root `npm run build` rebuilds and syncs `frontend_source/` output to `frontend/` and `public/`.
 
-1. **PostgreSQL Constraint Dependency (`uq_patient_uhid`):** `api/submit-feedback.js:268` relies on `ON CONFLICT ON CONSTRAINT uq_patient_uhid`; verify in staging/production whether `uq_patient_uhid` is composite `(hospital_id, uhid)` or global `(uhid)`, as `hospital_id = EXCLUDED.hospital_id` updates hospital association on conflict if `uq_patient_uhid` is global.
-2. **Primary Key Sequence Defaults:** `database_schema.sql` dumps `NOT NULL` PK columns without `SERIAL`/`IDENTITY` DDL inline; ensure staging/production sequences (`feedback_submission_submission_id_seq`, `department_department_id_seq`, `patient_patient_id_seq`, `referral_referral_id_seq`, etc.) exist and are synced above `MAX(id)`.
-3. **Maintenance Window Index Check:** Before running `database_migration_phase2c_visits_and_departments.sql` in staging/production, ensure no pre-existing duplicate active department names exist (the built-in PL/pgSQL `DO $$` preflight aborts cleanly if any exist without deleting data).
+## 6. Repository Cleanup
 
----
-
-## 6. Stage 2 Readiness — Staging Database Inspection & Required Configuration
-
-### Local Staging Environment Status
-- `.env` file present: **No** (`False`)
-- `.env.local` / `.env.staging` files present: **No** (`False`)
-- `process.env.DATABASE_URL`: **Not set** (`False`)
-- `process.env.STAGING_DATABASE_URL`: **Not set** (`False`)
-- `process.env.DB_HOST`: **Not set** (`False`)
-
-No staging PostgreSQL database is configured in the current workspace or environment. Per safety rules, no credentials were invented and production was **not** touched.
-
-### Exact Configuration Required for Stage 2 Live Verification
-
-To run Stage 2 live PostgreSQL & E2E verification safely against a **non-production staging database**:
-
-1. **Create a Dedicated Staging PostgreSQL Database** (Supabase staging project or isolated Neon/local PostgreSQL 15+ instance — **never** point Stage 2 at the production `DATABASE_URL`).
-2. **Provision Local `.env` (gitignored via `.gitignore`) with Staging Credentials:**
-   ```dotenv
-   # Option A: Full PostgreSQL connection string (SSL required on Supabase/Neon)
-   DATABASE_URL=postgresql://<staging_user>:<staging_password>@<staging_host>:5432/postgres
-
-   # Option B: Individual PG variables read by api/_lib/db.js
-   DB_HOST=<staging_host>
-   DB_PORT=5432
-   DB_NAME=postgres
-   DB_USER=<staging_user>
-   DB_PASS=<staging_password>
-
-   # Strong random HS256 secret (minimum 16+ chars, 32+ recommended)
-   JWT_SECRET=<staging_random_32plus_char_secret>
-   ```
-3. **Initialize & Migrate Staging Schema in Order:**
-   1. Load base schema + seed data (`database_schema.sql` or anonymized staging snapshot).
-   2. Run `database_migration_cleanup.sql` (if starting from legacy dump).
-   3. Run `database_migration_phase2a_ratings.sql`.
-   4. Run `database_migration_phase2c_visits_and_departments.sql` (verify PL/pgSQL preflight passes and `idx_department_hospital_active_name_unique`, `fk_referral_submission`, `feedback_submission` OP/IP columns are created).
-4. **Live Verification Targets Once Staging Env Is Provided:**
-   - Start `vercel dev` (or local serverless harness with staging `.env`) + Playwright/browser E2E across:
-     - Active hospital selection -> Portal login -> UHID lookup (`200`/`401`/`403`) -> Repeat UHID feedback submissions (Visit 1 OP vs Visit 2 IP with distinct referrals & zero-referral Visit 2).
-     - Concurrent `'General Care'` submissions confirming `pg_advisory_xact_lock` + `idx_department_hospital_active_name_unique` produce 1 row.
-     - Admin login -> Overview KPIs -> Responses -> Office Use CAPA save (`200`/`404`/`403`) -> CSV/Excel/Print isolation -> Form Builder & Branding persistence across cold restart.
-
----
-
-## 7. Questions / Scope Clarifications Required Before Proceeding Past Stage 1
-
-*(Note: Your request ended at Stage 2 `"Document the exact configuration required"` — remaining Stages 3+ were truncated in the prompt.)*
-
-Please confirm before any code edits, migrations, or deployments begin:
-1. **Staging DB Credentials / Instructions:** Will you provide a local/staging `DATABASE_URL` in `.env` for Stage 2 live PostgreSQL verification, or should Stage 2 remain documented as environment-blocked?
-2. **Phase 2D Scope:** Should we proceed with **Phase 2D frontend consolidation** (`api.service.ts` adoption, removing duplicated `getApiUrl()`/`interfaces`, resolving `OfficeUseModal.tsx` duplication, strict TypeScript cleanup) and **CORS / warm-cache (`store.js`) hardening**?
-3. **Phase 2E Hygiene & OTP:** Should unused starter UI components (`46` unused files in `ui/`), duplicate `frontend/` folder, outdated `TOI_DOCUMENT.md`/`AI_DEVELOPMENT_CONTEXT.md` references, and client-mocked OTP UI (`App.tsx:858-940`) be cleaned up or left untouched?
-4. **Git & Deployment Authorization:** Keep all changes uncommitted locally for review until explicit authorization is given for staging/production SQL migrations, `git commit`/`push`, and Vercel deployment.
+- The tracked tree excludes the patient-data dump, historical SQL migration files, `frontend_source/dist/`, and intermediate phase reports.
+- `frontend_source/dist/` is generated and ignored. `frontend/` and `public/` are tracked synchronized deployment outputs; `public/` is served by Vercel.
+- The maintained docs are [README.md](../README.md), [TOI_DOCUMENT.md](../TOI_DOCUMENT.md), [AI_DEVELOPMENT_CONTEXT.md](../AI_DEVELOPMENT_CONTEXT.md), [LEGACY_TABLE_REMOVAL_ASSESSMENT.md](LEGACY_TABLE_REMOVAL_ASSESSMENT.md), and [PHASE_3A_READ_ONLY_DB_ROLE_SETUP.md](PHASE_3A_READ_ONLY_DB_ROLE_SETUP.md).

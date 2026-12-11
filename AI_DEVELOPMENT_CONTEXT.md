@@ -7,7 +7,7 @@ This document provides the architectural context, hard constraints, coding conve
 ## 1. System Architecture & Runtime Flow
 
 - **Frontend**: Single Page Application (SPA) built with **React 18, TypeScript (strict mode), Tailwind CSS v4, Vite 6** inside `frontend_source/`.
-- **Compiled Output**: Running `npm run build` at repo root runs `vite build` inside `frontend_source/` and executes `frontend_source/sync-dist.js`, which cleans old hashed assets and copies `dist/` to both `frontend/` and `public/`. **Never edit `public/` or `frontend/` directly** — always edit `frontend_source/src/` and rebuild.
+- **Compiled Output**: Running `npm run build` at repo root runs `vite build` inside `frontend_source/` and executes `frontend_source/sync-dist.js`, which generates ignored `frontend_source/dist/` output and copies it to `frontend/` and `public/`. Those synced deployment assets are tracked; **never edit them directly** — edit `frontend_source/src/` and rebuild.
 - **Backend**: Node.js (ESM) Serverless Functions inside `api/*.js`, hosted on **Vercel** (`vercel.json` rewrites `/api/*` and legacy `/api/backend/*/*.php` paths to `/api/*.js`).
 - **Database**: **Supabase PostgreSQL** connected via `pg.Pool` in `api/_lib/db.js` (prioritizing `DATABASE_URL` with automatic SSL `rejectUnauthorized: false` preservation over legacy `DB_*` env vars).
 
@@ -37,7 +37,7 @@ Browser (public/index.html)
 - **Rule**: Put all shared backend utilities (`db.js`, `auth.js`, `request.js`, `store.js`) inside `api/_lib/` (underscore prefix prevents Vercel from counting them as routes). Combine sub-actions via query params (like `?action=session|logout|logout-admin` in `api/login-ajax.js`) rather than creating extra `.js` files in `api/`.
 
 ### B. Authentication & Security Boundaries
-- **Zero Hardcoded Credentials or PII**: Never add plaintext passwords, fallback secret strings, mock patient data (`real_db_data.ts` / `fallback_data.js`), or hardcoded credential arrays to frontend (`App.tsx`, `HospitalSelection.tsx`) or backend (`api/login-ajax.js`, `api/_lib/db.js`).
+- **Zero Hardcoded Credentials or PII**: Never add plaintext passwords, fallback secret strings, client-side patient datasets, or hardcoded credential arrays to frontend (`App.tsx`, `HospitalSelection.tsx`) or backend (`api/login-ajax.js`, `api/_lib/db.js`).
 - **DB-Only Auth**: `api/login-ajax.js` authenticates strictly against active `hospital_admin` and `system_admin` rows in PostgreSQL using `bcryptjs` (with timing-safe legacy SHA-256 verification and automatic upgrade to bcrypt on login).
 - **Two Scopes of JWT**:
   - `scope: 'portal'` (`hms_portal_token` cookie + `Authorization: Bearer`): Unlocks the hospital's patient feedback form after login and authorizes `GET /api/get-patient`.
@@ -56,9 +56,10 @@ Browser (public/index.html)
 ### D. Form Builder & Database Schema Conventions (Phase 2A / 2C)
 - **Rating Questions (`rating_question.rating_grade`)**: Encodes both rating mode and card background color using pipe format: `emoji|#fef3c7` or `star|#f0fdfa`. APIs return both `cardColor` and `backgroundColor`.
 - **Yes/No Questions (`yesno_question.describe_issue_trigger`)**: Valid values are `'no'`, `'yes'`, `'both'`, `'never'`. Both `api/save-questions.js` and `api/get-questions.js` must persist and map `describeIssueTrigger`.
-- **Patient Upsert Without Overwriting Past Visits**: `api/submit-feedback.js` uses `ON CONFLICT ON CONSTRAINT uq_patient_uhid DO UPDATE ...` only for demographic fields, while storing immutable per-visit details (`visit_type`, `op_no`, `op_date`, `ip_no`, `admission_date`, `discharge_date`) on `feedback_submission`.
+- **Form Builder Persistence**: `api/save-questions.js` stores per-hospital form settings and question mappings in PostgreSQL; `api/get-questions.js` reloads the stored configuration. Keep each operation scoped to the resolved `hospital_id`.
+- **Patient Upsert Without Overwriting Past Visits**: `api/submit-feedback.js` uses `ON CONFLICT ON CONSTRAINT uq_patient_uhid DO UPDATE ...` only for demographic fields, while storing per-visit details on `feedback_submission`. The `uq_patient_uhid` constraint is expected by the runtime but is not declared in the checked-in base schema; verify it exists in the target database before deployment.
 - **Per-Submission Ratings & Referrals**: New submissions write explicit `submission_id` on both `ratings` (`fk_ratings_submission`) and `referral` (`fk_referral_submission`). `api/get-responses.js` isolates repeat visits by `submission_id` and never assigns unresolved `NULL` legacy referrals to newer visits.
-- **Active Department Uniqueness**: `api/submit-feedback.js` validates `department_id` ownership and active status inside a hospital-scoped advisory transaction lock (`pg_advisory_xact_lock`), backed by partial unique index `idx_department_hospital_active_name_unique`. Inactive departments are never assigned or silently reactivated during feedback submission.
+- **Active Department Validation**: `api/submit-feedback.js` validates `department_id` ownership and active status inside a hospital-scoped advisory transaction lock (`pg_advisory_xact_lock`). The checked-in base schema does not declare partial unique index `idx_department_hospital_active_name_unique`; do not assume that database-level index is installed without a read-only check.
 - **Canonical Singular Tables Only**: Always use the 18 canonical tables (`hospital`, `patient`, `feedback_submission`, etc.). Never re-introduce obsolete plural tables (`hospitals`, `patients`, `feedbacks`).
 
 ---
@@ -78,4 +79,4 @@ Browser (public/index.html)
 - **Modifying the Feedback Form or Form Builder**:
   > *"Update `frontend_source/src/app/App.tsx` and `AdminDashboard.tsx`, keeping EN/TA bilingual labels, hospital-scoped `localStorage` keys, `rating_grade` (`mode|color`), `describe_issue_trigger`, and per-visit `feedback_submission` isolation intact. Run `npm test`, TypeScript checks, and `npm run build` afterward to sync `public/` and `frontend/`."*
 - **Database changes**:
-  > *"Modify `database_schema.sql` and provide an idempotent PostgreSQL migration script for Supabase. Keep RLS enabled without `anon`/`authenticated` policies, and ensure `api/submit-feedback.js` and `api/get-responses.js` match the exact column names without breaking repeat-visit isolation."*
+  > *"Review `database_schema.sql` and the target database read-only first. The checked-in file defines table structures but not runtime grants/RLS or all constraints and indexes; prepare any required idempotent migration separately, obtain approval before applying it, preserve default-deny for public roles, and keep `api/submit-feedback.js` and `api/get-responses.js` aligned with the verified schema."*
