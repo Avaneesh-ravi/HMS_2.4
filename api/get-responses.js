@@ -91,13 +91,16 @@ export default async function handler(req, res) {
                       cr.review_comments AS complaint_review, cr.review_date, cr.corrective_action, cr.preventive_action, cr.incharge_name,
                       d.department_name
                FROM feedback_submission fs
-               JOIN patient p ON p.patient_id = fs.patient_id
+               LEFT JOIN patient p ON p.patient_id = fs.patient_id
                LEFT JOIN (
                  SELECT DISTINCT ON (submission_id) submission_id, review_comments, review_date, corrective_action, preventive_action, incharge_name
                  FROM complaint_review
                  ORDER BY submission_id, review_id DESC
                ) cr ON cr.submission_id = fs.submission_id
-               LEFT JOIN department d ON d.department_id = fs.department_id`;
+               LEFT JOIN department d
+                 ON d.department_id = fs.department_id
+                AND d.hospital_id = fs.hospital_id
+                AND COALESCE(d.is_active, true) = true`;
 
     if (hospitalId > 0) {
       sql += ' WHERE fs.hospital_id = $1';
@@ -280,12 +283,13 @@ export default async function handler(req, res) {
         }
 
         const primaryAppDept = rawA.find(a => a && a.department && String(a.department).trim())?.department;
-        const resolvedDeptName = primaryAppDept || r.department_name || (resolvedIpNo ? 'IPD / Inpatient' : 'General Care');
+        const resolvedDeptName = primaryAppDept || r.department_name || 'General';
 
         fullResponses.push({
           id: r.submission_id,
+          hospital_id: r.hospital_id,
           uhid: r.uhid || ('UHID' + r.submission_id),
-          patientName: r.full_name || 'Patient',
+          patientName: r.full_name || 'Anonymous',
           date: formattedDate,
           submittedAt: r.submitted_at,
           visitType: resolvedVisitType,

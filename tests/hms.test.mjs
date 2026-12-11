@@ -764,6 +764,77 @@ describe('4. api/get-responses.js & api/get-questions.js (Phase 2A/2B/2C)', () =
     assert.deepEqual(res.body.settings.departments, []);
   });
 
+  it('returns nullable-reference submissions for ABC1, CIT2, and GOV3 without crossing hospital boundaries', async () => {
+    const hospitals = { ABC1: 11, CIT2: 22, GOV3: 33 };
+    dbState.queryHandler = async (sql, params) => {
+      if (sql.includes('hospital_code')) {
+        const hospitalId = hospitals[String(params?.[0]).toUpperCase()];
+        return { rows: hospitalId ? [{ hospital_id: hospitalId }] : [] };
+      }
+      if (sql.includes('SELECT name, address1, address2, mobile, email, logo FROM hospital')) {
+        return { rows: [{ name: `Hospital ${params[0]}`, address1: '', address2: '', mobile: '', email: '', logo: '' }] };
+      }
+      if (sql.includes('FROM department WHERE')) return { rows: [] };
+      if (sql.includes('information_schema.columns')) {
+        return { rows: [{ has_ratings_sub_id: true, has_sub_visit_cols: true, has_ref_sub_id: true }] };
+      }
+      if (sql.includes('FROM feedback_submission fs')) {
+        assert.ok(sql.includes('LEFT JOIN patient p'));
+        assert.ok(sql.includes('LEFT JOIN department d'));
+        assert.ok(sql.includes('d.hospital_id = fs.hospital_id'));
+        assert.ok(sql.includes('COALESCE(d.is_active, true) = true'));
+        assert.ok(sql.includes('WHERE fs.hospital_id = $1'));
+        const hospitalId = params[0];
+        return {
+          rows: [
+            {
+              submission_id: hospitalId * 100 + 1,
+              submitted_at: '2026-12-10T10:00:00Z',
+              patient_id: null,
+              hospital_id: hospitalId,
+              department_id: null,
+              feedback_form_id: null,
+              full_name: null,
+              department_name: null
+            },
+            {
+              submission_id: hospitalId * 100 + 2,
+              submitted_at: '2026-12-10T11:00:00Z',
+              patient_id: hospitalId * 10,
+              hospital_id: hospitalId,
+              department_id: hospitalId,
+              feedback_form_id: hospitalId,
+              full_name: `Patient ${hospitalId}`,
+              department_name: `Department ${hospitalId}`
+            }
+          ]
+        };
+      }
+      return { rows: [] };
+    };
+
+    for (const [hospitalCode, hospitalId] of Object.entries(hospitals)) {
+      const res = createMockRes();
+      await getResponsesHandler(
+        createMockReq({
+          method: 'GET',
+          query: { hospital_id: hospitalCode },
+          headers: { authorization: `Bearer ${superAdminToken}` }
+        }),
+        res
+      );
+
+      assert.equal(res.statusCode, 200, hospitalCode);
+      assert.equal(res.body.summary.totalResponses, 2, hospitalCode);
+      assert.deepEqual(res.body.data.map((response) => response.id), [hospitalId * 100 + 1, hospitalId * 100 + 2]);
+      assert.ok(res.body.data.every((response) => response.hospital_id === hospitalId));
+      assert.equal(res.body.data[0].patientName, 'Anonymous');
+      assert.equal(res.body.data[0].departmentName, 'General');
+      assert.equal(res.body.data[0].departmentId, null);
+      assert.equal(res.body.data[1].patientName, `Patient ${hospitalId}`);
+    }
+  });
+
   it('isolates repeat visits (OP/IP dates, ratings, referrals, Office Use) and counts JS Date todayResponses', async () => {
     const todayIso = new Date().toISOString().slice(0, 10);
     const todayDateObj = new Date(`${todayIso}T09:30:00.000Z`);

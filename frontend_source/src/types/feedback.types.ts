@@ -97,6 +97,7 @@ export interface YesNoQuestionItem {
 
 export interface FeedbackResponse {
   id?: number | string;
+  hospital_id?: number;
   departmentId?: number;
   departmentName?: string;
   rawRatings?: any[];
